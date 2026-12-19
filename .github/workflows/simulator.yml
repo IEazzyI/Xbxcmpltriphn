@@ -13,12 +13,6 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - name: Boot an available iPhone
-        run: |
-          set -euo pipefail
-          DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for k,v in json.load(sys.stdin)["devices"].items() if "iOS" in k for d in v if d["name"].startswith("iPhone")))')
-          echo "DEVICE=$DEVICE" >> "$GITHUB_ENV"
-          xcrun simctl boot "$DEVICE"
       - name: Build the simulator version
         run: |
           set -euo pipefail
@@ -29,9 +23,20 @@ jobs:
           xcrun --sdk iphonesimulator clang -target "$TARGET" -isysroot "$SDK" -c Runtime/Slot.s -o slot.o
           xcrun --sdk iphonesimulator swiftc -parse-as-library -target "$TARGET" -sdk "$SDK" -import-objc-header Runtime/Entry.h Runtime/Runner.swift slot.o -Xlinker -no_adhoc_codesign -o "$APP/Runner.dat"
           chmod 644 "$APP/Runner.dat"
-          xcrun --sdk iphonesimulator swiftc -parse-as-library -target "$TARGET" -sdk "$SDK" App/*.swift Core/*.swift -o "$APP/XboxForge"
+      - name: Compile XboxForge for simulator
+        run: |
+          APP=XboxForge.app
+          SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          xcrun --sdk iphonesimulator swiftc -parse-as-library -target arm64-apple-ios17.0-simulator -sdk "$SDK" App/*.swift Core/*.swift -o "$APP/XboxForge"
           cp App/Info.plist "$APP/"
-          codesign --force -s - "$APP"
+      - name: Sign the simulator build
+        run: codesign --force -s - XboxForge.app
+      - name: Boot an available iPhone
+        run: |
+          set -euo pipefail
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for k,v in json.load(sys.stdin)["devices"].items() if "iOS" in k for d in v if d["name"].startswith("iPhone")))')
+          echo "DEVICE=$DEVICE" >> "$GITHUB_ENV"
+          xcrun simctl boot "$DEVICE"
       - name: Export from XboxForge and run native hit and miss in Pulse
         run: |
           set -euo pipefail
