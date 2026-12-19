@@ -33,6 +33,27 @@ let built = try ForgeResult.build(file)
 guard let out = built.output else { fatalError(built.log) }
 let bytes = try Data(contentsOf:out)
 precondition(bytes == native)
+var iso = Data(count:34*2048)
+let root = 33*2048
+iso.replaceSubrange(65536..<65556,with:"MICROSOFT*XBOX*MEDIA".utf8)
+iso[65556] = 33
+iso[65560] = 25
+iso[root+4] = 34
+iso[root+8] = UInt8(image.count & 255)
+iso[root+9] = UInt8(image.count >> 8)
+iso[root+13] = 11
+iso.replaceSubrange(root+14..<root+25,with:"default.xex".utf8)
+iso.append(image)
+let disc = dir.appendingPathComponent("test.iso")
+try iso.write(to:disc)
+let imported = try ForgeResult.build(disc)
+guard let discOut = imported.output else { fatalError(imported.log) }
+let discBytes = try Data(contentsOf:discOut)
+precondition(discBytes == native)
+iso[root+9] = 1
+try iso.write(to:disc)
+let truncated = try ForgeResult.build(disc)
+precondition(truncated.output == nil)
 put(52,1)
 try image.write(to:file)
 let rejected = try ForgeResult.build(file)
