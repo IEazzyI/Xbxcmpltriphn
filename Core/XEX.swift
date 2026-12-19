@@ -77,10 +77,11 @@ struct ForgeResult {
             return data
         }
         do {
-            let ext = url.pathExtension.lowercased()
-            if ext == "iso" {
+            var ext = url.pathExtension.lowercased()
+            if size >= 4, try read(0,4) == Data("XEX2".utf8), ext != "ppc" { ext = "xex" }
+            if ext == "iso" || (ext != "ppc" && ext != "xex" && size >= 67584) {
                 var found = false
-                for base: UInt64 in [0,0xfd90000,0x2080000,0x18300000] {
+                for base: UInt64 in [0,0xfd90000,0x2080000,0xfb20,0x20600,0x18300000] {
                     let disc = XDVDFS(file:file, partitionOffset:base)
                     guard let root = try? disc.root() else { continue }
                     let list = try disc.entries(sector:root.sector,size:root.size)
@@ -102,21 +103,73 @@ struct ForgeResult {
             } else {
                 let x = try XEX(file:file,origin:origin,size:size)
                 log += "XEX2 • заголовков \(x.headers.count) • PE \(x.executableOffset) • flags \(x.flags) • security \(x.securityOffset)\n"
+                func header(_ pos: UInt32,_ n:Int) throws -> Data {
+                    guard UInt64(pos) + UInt64(n) <= UInt64(x.executableOffset) else { throw XEXError.malformed }
+                    return try read(UInt64(pos),n)
+                }
+                func u32(_ bytes:Data,_ i:Int) -> UInt32 {
+                    bytes[i..<i+4].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+                }
+                if let exec = x.headers[0x40006] {
+                    let id = try header(exec,24)
+                    let title = u32(id,12), v = u32(id,4)
+                    if title == 0x5553088c { log += "Far Cry 3 • Xbox 360\n" }
+                    log += String(format:"Title ID %08X • Media ID %08X\n",title,u32(id,0))
+                    log += "Версия \(v >> 28).\((v >> 24) & 15).\((v >> 8) & 65535).\(v & 255) • диск \(id[18])/\(id[19])\n"
+                }
+                if let imports = x.headers[0x103ff] {
+                    let desc = try header(imports,12)
+                    let length = Int(u32(desc,0)), names = Int(u32(desc,4))
+                    guard names <= 65536, names + 12 <= length,
+                          UInt64(imports)+UInt64(length) <= UInt64(x.executableOffset) else { throw XEXError.malformed }
+                    let libs = try header(imports,12+names).dropFirst(12).split(separator:0).prefix(24)
+                    let namesList = libs.map { String(decoding:$0.prefix(80),as:UTF8.self) }
+                    log += "Библиотеки: " + namesList.joined(separator:", ") + "\n"
+                }
                 guard let entry = x.entryPoint, let base = x.imageBase, entry >= base, entry % 4 == 0,
                       let info = x.headers[0x3ff], UInt64(info)+8 <= UInt64(x.executableOffset) else {
                     throw CompileFailure("Нет корректных адресов или описания формата XEX.")
                 }
                 log += String(format:"Entry %08X • Base %08X\n",entry,base)
                 let format = try read(UInt64(info),8)
-                guard format.suffix(4).allSatisfy({$0 == 0}) else {
-                    throw CompileFailure("Сжатый или зашифрованный XEX не поддерживается.")
-                }
+                let encryption = Int(format[4])*256 + Int(format[5])
+                let compression = Int(format[6])*256 + Int(format[7])
+                let types = [0:"нет",1:"Basic",2:"LZX",3:"Delta"]
+                let label = types[compression] ?? String(compression)
+                log += "Шифрование: \(encryption == 0 ? "нет" : "да") • сжатие: \(label)\n"
+                guard encryption == 0 else { throw CompileFailure("Зашифрованный XEX. Анализ заголовков завершён, код не загружен.") }
                 let pe = UInt64(x.executableOffset)
-                guard try read(pe,2) == Data("MZ".utf8) else { throw CompileFailure("Нет сигнатуры MZ") }
-                let start = pe + UInt64(entry-base)
-                guard start < size else { throw XEXError.malformed }
-                let count = Int(min(65536,size-start)) & ~3
-                input = try read(start,count)
+                let rva = UInt64(entry-base)
+                if compression == 0 {
+                    guard try read(pe,2) == Data("MZ".utf8) else { throw CompileFailure("Нет сигнатуры MZ") }
+                    let start = pe + rva
+                    guard start < size else { throw XEXError.malformed }
+                    input = try read(start,Int(min(65536,size-start)) & ~3)
+                } else if compression == 1 {
+                    // Read only the entry window of a sparse image. Do not
+                    // allocate the entire virtual image or its zero runs.
+                    let length = Int(u32(format,0))
+                    guard length >= 16, length <= 524296, length % 8 == 0 else { throw XEXError.malformed }
+                    let table = try header(info,length)
+                    var disk = pe, va: UInt64 = 0
+                    var window = Data(count:65536)
+                    for i in stride(from:8,to:length,by:8) {
+                        let n = UInt64(u32(table,i)), zero = UInt64(u32(table,i+4))
+                        guard disk+n <= size, va+n+zero <= 0x100000000 else { throw XEXError.malformed }
+                        if i == 8 {
+                            guard n >= 2, try read(pe,2) == Data("MZ".utf8) else { throw XEXError.malformed }
+                        }
+                        let low = max(va,rva), high = min(va+n,rva+65536)
+                        if high > low {
+                            let fragment = try read(disk+(low-va),Int(high-low))
+                            window.replaceSubrange(Int(low-rva)..<Int(high-rva),with:fragment)
+                        }
+                        va += n+zero
+                        disk += n
+                    }
+                    guard rva < va else { throw XEXError.malformed }
+                    input = window.prefix(Int(min(65536,va-rva)) & ~3)
+                } else { throw CompileFailure("Сжатие \(label) пока не поддерживается.") }
             }
             return try package(input,log:log)
         } catch is XEXError { return ForgeResult(log:log+"Некорректный XEX2 или границы файла.") }

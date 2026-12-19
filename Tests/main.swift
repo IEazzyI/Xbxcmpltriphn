@@ -61,3 +61,28 @@ precondition(rejected.output == nil)
 let assembly = ".text\n.globl _entry\n_entry:\n.byte " + native.map { String($0) }.joined(separator:",") + "\n"
 try assembly.write(toFile:"entry.s",atomically:true,encoding:.utf8)
 print("Native emitter and synthetic XEX tests passed")
+
+// Synthetic metadata and sparse Basic blocks. No game payload.
+put(20,4); put(48,0x40006); put(52,96)
+put(44,128); put(108,0x5553088c); put(100,0x12000304)
+put(128,24); put(132,1)
+put(136,128); put(140,128)
+put(144,UInt32(ppc.count)); put(148,0)
+image.removeSubrange(384..<512)
+try image.write(to:file)
+let sparse = try ForgeResult.build(file)
+guard let sparseOut = sparse.output else { fatalError(sparse.log) }
+let sparseData = try Data(contentsOf:sparseOut)
+precondition(sparseData == native && sparse.log.contains("Far Cry 3") && sparse.log.contains("1.2.3.4"))
+put(132,0x10002)
+try image.write(to:file)
+let protected = try ForgeResult.build(file)
+precondition(protected.output == nil && protected.log.contains("LZX") && protected.log.contains("5553088C"))
+put(132,1); put(144,UInt32.max)
+try image.write(to:file)
+let corrupt = try ForgeResult.build(file)
+precondition(corrupt.output == nil)
+var backwards = Cartridge.pulse
+backwards[14] = 255; backwards[15] = 252
+precondition((try? Native.compile(backwards)) == nil)
+print("Sparse block, title detection, unsupported format and control flow checks passed")
