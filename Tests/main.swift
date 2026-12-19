@@ -1,0 +1,10 @@
+import Foundation
+let add = try PPCInstruction.decode(0x38600005)
+precondition(add == .addImmediate(3,0,5))
+let ori = try PPCInstruction.decode(0x60640001)
+precondition(ori == .orImmediate(4,3,1))
+let branch = try PPCInstruction.decode(0x4bfffffc)
+precondition(branch == .branch(-4,false,false))
+let source = try AOT.emit([0x38600005,0x60640001])
+precondition(source.contains("r[3]"))
+print("PPC subset tests passed")
