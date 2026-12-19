@@ -96,7 +96,23 @@ struct PulseView: View {
                         .font(.title3.bold()).frame(maxWidth:.infinity).padding(.vertical,14)
                 }.buttonStyle(.borderedProminent).tint(mint).foregroundStyle(.black)
             }.padding(26).foregroundStyle(.white)
-        }.onReceive(ticks) { _ in
+        }
+        #if targetEnvironment(simulator)
+        .task {
+            if CommandLine.arguments.contains("--test-score") {
+                var check = [UInt64](repeating:0,count:32)
+                check[3] = 40; check[4] = 40; check[8] = 3
+                execute(&check)
+                precondition(check[5] == 1 && check[6] == 1 && check[8] == 3)
+                check[3] = 80
+                execute(&check)
+                precondition(check[5] == 1 && check[6] == 0 && check[8] == 2)
+                let docs = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
+                try! Data("PASS".utf8).write(to:docs.appendingPathComponent("score.txt"),options:.atomic)
+            }
+        }
+        #endif
+        .onReceive(ticks) { _ in
             guard phase == .active else { return }
             let now = ProcessInfo.processInfo.systemUptime
             if r[8] > 0 {

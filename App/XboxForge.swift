@@ -48,7 +48,20 @@ struct ContentView: View {
                     ShareLink(item:result.log) { Text("Поделиться журналом") }
                 }
             }.navigationTitle("XboxForge").tint(.green)
-        }.fileImporter(isPresented:$importing,allowedContentTypes:[.data]) { selection in
+        }
+        #if targetEnvironment(simulator)
+        .task {
+            if CommandLine.arguments.contains("--test-export") {
+                do {
+                    result = try ForgeResult.package(Cartridge.pulse,log:"Test")
+                    guard let ipa = result.ipa else { fatalError(result.log) }
+                    let documents = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
+                    try Data(contentsOf:ipa).write(to:documents.appendingPathComponent("Pulse.ipa"),options:.atomic)
+                } catch { fatalError(error.localizedDescription) }
+            }
+        }
+        #endif
+        .fileImporter(isPresented:$importing,allowedContentTypes:[.data]) { selection in
             Task { @MainActor in
                 busy = true
                 defer { busy = false }
