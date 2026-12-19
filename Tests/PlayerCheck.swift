@@ -11,6 +11,7 @@ import UIKit
         fatalError("Player stalled: " + (library.error ?? library.state))
     }
     await waitIdle()
+    precondition(library.log.contains { $0.hasPrefix("Metal") })
     let dir = FileManager.default.temporaryDirectory
     let bad = dir.appendingPathComponent("default.xex")
     try! Data("fixture".utf8).write(to:bad)
@@ -31,11 +32,13 @@ import UIKit
     for _ in 0...1 {
         library.play(game)
         precondition(library.canStop && library.running && library.disabled)
+        precondition(UserDefaults.standard.string(forKey:"XboxForge.Play.lastAttempt") != nil)
         library.play(game)
         library.quit()
         await waitIdle()
     }
     precondition(library.error==nil && !library.running)
+    precondition(UserDefaults.standard.string(forKey:"XboxForge.Play.lastAttempt") == nil)
     var regs = [UInt64](repeating:0,count:32)
     regs[3]=55; regs[4]=55; regs[8]=3
     var ram = [UInt8](repeating:0,count:65536)

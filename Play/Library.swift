@@ -1,6 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import UIKit
+import Metal
 
 struct Disc: Identifiable {
     let id: String
@@ -45,6 +46,46 @@ struct Disc: Identifiable {
     private var needsRefresh = false
     private var wasIdleDisabled = false
     private var pendingImport: URL?
+    @Published private(set) var missing: [String] = []
+    private let lastAttemptKey = "XboxForge.Play.lastAttempt"
+
+    // Remember only coarse launch stages. If iOS terminates the process, the
+    // next launch can show how far the previous request got without storing paths.
+    private func checkpoint(_ stage: String?) {
+        if let stage {
+            let stamp = Date().formatted(date:.abbreviated,time:.standard)
+            UserDefaults.standard.set(stamp+" • "+stage,forKey:lastAttemptKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey:lastAttemptKey)
+        }
+    }
+
+    private func checkInstall() {
+        let bundle = Bundle.main
+        let version = bundle.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""
+        record("XboxForge Play "+version+" • iOS "+UIDevice.current.systemVersion)
+        record("Metal • " + (MTLCreateSystemDefaultDevice()?.name ?? "недоступен"))
+        if let last = UserDefaults.standard.string(forKey:lastAttemptKey) {
+            record("Предыдущий запуск завершился без сигнала выхода. Последний этап • "+last)
+        }
+        missing.removeAll()
+        #if !targetEnvironment(simulator)
+        let modules = [("PlugIns/X360iOSTunnel.appex","Tunnel"),
+                       ("Extensions/X360iOSJITHelper.appex","JITHelper")]
+        for (path,suffix) in modules {
+            let url = bundle.bundleURL.appendingPathComponent(path)
+            let expected = (bundle.bundleIdentifier ?? "")+"."+suffix
+            guard let component = Bundle(url:url), component.bundleIdentifier == expected,
+                  let exe = component.executableURL, FileManager.default.fileExists(atPath:exe.path) else {
+                missing.append(suffix)
+                record(suffix+" • отсутствует или изменён идентификатор")
+                continue
+            }
+            record(suffix+" • установлен")
+        }
+        #endif
+    }
+
     var busy: Bool { scanning || transfer || sheet || running }
     var disabled: Bool { !ready || busy }
     var canStop: Bool { running && engine?.active == true }
@@ -56,6 +97,7 @@ struct Disc: Identifiable {
     func connect(_ core: XFEngine) {
         guard !ready else { return }
         engine = core
+        checkInstall()
         core.event = { [weak self] kind, value in
             self?.receive(kind,value)
         }
@@ -75,8 +117,10 @@ struct Disc: Identifiable {
             running = true
             state = "Запуск игры…"
             let game = catalog.first { $0.id == value }
+            checkpoint("Запрошен запуск • " + (game?.titleID ?? "Xbox 360"))
             record("Запрошен запуск • " + (game?.titleID ?? game?.name ?? "Xbox 360"))
         case "end":
+            checkpoint(nil)
             running = false
             record("Возврат в библиотеку")
             refresh()
@@ -90,7 +134,10 @@ struct Disc: Identifiable {
         case "status":
             let names = ["Turning on JIT…":"Включение JIT…","Starting…":"Запуск игры…","Closing…":"Выход…"]
             state = names[value] ?? value
-            if !state.isEmpty { record(state) }
+            if !state.isEmpty {
+                record(state)
+                if let stage = names[value] { checkpoint(stage) }
+            }
         case "changed":
             if busy { needsRefresh = true } else { refresh() }
         case "log":
@@ -110,22 +157,25 @@ struct Disc: Identifiable {
         scanning = true
         state = "Поиск игр…"
         core.scan { [weak self] in
-            guard let self else { return }
-            var paths = Set<String>()
-            self.catalog = core.catalog.compactMap { Disc($0) }
-                .filter { paths.insert($0.id).inserted }
-                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            self.scanning = false
-            self.state = ""
-            if let oldPaths, paths.subtracting(oldPaths).isEmpty {
-                self.error = "Новой игры в библиотеке нет. Проверьте, не добавлена ли она уже, и убедитесь, что файлы полные."
-            }
-            self.record("В библиотеке • \(paths.count)")
-            if let url = self.pendingImport {
-                self.pendingImport = nil
-                self.add(url)
-            } else if self.needsRefresh { self.refresh() }
+            Task { @MainActor [weak self] in self?.finishScan(oldPaths) }
         }
+    }
+    private func finishScan(_ oldPaths: Set<String>?) {
+        guard let core = engine else { return }
+        var paths = Set<String>()
+        catalog = core.catalog.compactMap { Disc($0) }
+            .filter { paths.insert($0.id).inserted }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        scanning = false
+        state = ""
+        if let oldPaths, paths.subtracting(oldPaths).isEmpty {
+            error = "Новой игры в библиотеке нет. Проверьте, не добавлена ли она уже, и убедитесь, что файлы полные."
+        }
+        record("В библиотеке • \(paths.count)")
+        if let url = pendingImport {
+            pendingImport = nil
+            add(url)
+        } else if needsRefresh { refresh() }
     }
     func add(_ url: URL) {
         if scanning {
@@ -143,20 +193,22 @@ struct Disc: Identifiable {
             let next = min(1,max(0,fraction))
             if next-(self.progress ?? -1) >= 0.005 || next==1 { self.progress = next }
         },completion:{ [weak self] problem in
-            guard let self else { return }
-            UIApplication.shared.isIdleTimerDisabled = self.wasIdleDisabled
-            self.progress = nil
-            self.transfer = false
-            if let problem {
-                self.error = problem
-                self.record(problem)
-                self.state = ""
-                if self.needsRefresh { self.refresh() }
-            } else {
-                self.record("Импорт завершён")
-                self.refresh(afterImport:oldPaths)
-            }
+            Task { @MainActor [weak self] in self?.finishImport(problem, oldPaths) }
         })
+    }
+    private func finishImport(_ problem: String?, _ oldPaths: Set<String>) {
+        UIApplication.shared.isIdleTimerDisabled = wasIdleDisabled
+        progress = nil
+        transfer = false
+        if let problem {
+            error = problem
+            record(problem)
+            state = ""
+            if needsRefresh { refresh() }
+        } else {
+            record("Импорт завершён")
+            refresh(afterImport:oldPaths)
+        }
     }
     func play(_ disc: Disc) {
         guard let core = engine, !disabled else { return }
@@ -169,9 +221,11 @@ struct Disc: Identifiable {
         sheet = true
         state = "Настройки XeniOS"
         core.settings(disc?.id) { [weak self] in
-            guard let self else { return }
-            self.sheet = false
-            if !self.running { self.refresh() }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.sheet = false
+                if !self.running { self.refresh() }
+            }
         }
     }
     func quit() { engine?.stop() }
@@ -203,6 +257,11 @@ struct PlayHome: View {
                         Button { library.settings() } label: {
                             Label("Настройки XeniOS и JIT",systemImage:"slider.horizontal.3")
                         }.disabled(library.disabled)
+                        if !library.missing.isEmpty {
+                            Label("Проверьте подпись расширений " + library.missing.joined(separator:", ") +
+                                  ". Встроенное подключение JIT может не работать.",systemImage:"exclamationmark.triangle")
+                                .font(.footnote).foregroundStyle(.orange)
+                        }
                         if !library.state.isEmpty {
                             HStack {
                                 if library.busy { ProgressView() }
