@@ -8,3 +8,35 @@ precondition(branch == .branch(-4,false,false))
 let source = try AOT.emit([0x38600005,0x60640001])
 precondition(source.contains("r[3]"))
 print("PPC subset tests passed")
+
+let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+defer { try? FileManager.default.removeItem(at:dir) }
+let ppc = Data([0x38,0x60,0xff,0xff, 0x48,0,0,8, 0,0,0,0, 0x38,0x83,0,6, 0x60,0x85,0,2, 0x4e,0x80,0,0x20])
+let native = try Native.compile(ppc)
+precondition(native.count == 52)
+for bad in [Data(),Data([1]),Data([0,0,0,0]),Data([0x48,0,0,0]),Data(ppc.dropLast(4))] {
+    precondition((try? Native.compile(bad)) == nil)
+}
+var image = Data(count:512)
+func put(_ i:Int,_ v:UInt32) {
+    var n = v.bigEndian
+    withUnsafeBytes(of:&n) { image.replaceSubrange(i..<i+4,with:$0) }
+}
+put(0,0x58455832); put(8,256); put(16,80); put(20,3)
+put(24,0x10100); put(28,0x82000100); put(32,0x10201); put(36,0x82000000)
+put(40,0x3ff); put(44,48); put(48,8); put(256,0x4d5a0000)
+image.append(ppc)
+let file = dir.appendingPathComponent("sample.xex")
+try image.write(to:file)
+let built = try ForgeResult.build(file)
+guard let out = built.output else { fatalError(built.log) }
+let bytes = try Data(contentsOf:out)
+precondition(bytes == native)
+put(52,1)
+try image.write(to:file)
+let rejected = try ForgeResult.build(file)
+precondition(rejected.output == nil)
+let assembly = ".text\n.globl _entry\n_entry:\n.byte " + native.map { String($0) }.joined(separator:",") + "\n"
+try assembly.write(toFile:"entry.s",atomically:true,encoding:.utf8)
+print("Native emitter and synthetic XEX tests passed")
