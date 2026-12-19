@@ -1,0 +1,25 @@
+name: Build XboxForge IPA
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'App/**'
+      - '.github/workflows/build-ios.yml'
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile iOS app
+        run: |
+          mkdir -p build/Payload/XboxForge.app
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          xcrun --sdk iphoneos swiftc -parse-as-library -O -target arm64-apple-ios17.0 -sdk "$SDK" App/XboxForge.swift -o build/Payload/XboxForge.app/XboxForge
+          cp App/Info.plist build/Payload/XboxForge.app/
+          plutil -lint build/Payload/XboxForge.app/Info.plist
+          cd build
+          zip -qr XboxForge.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: XboxForge-unsigned
+          path: build/XboxForge.ipa
