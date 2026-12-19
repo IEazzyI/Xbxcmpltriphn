@@ -11,15 +11,36 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("Запуск без JIT") {
+                    Button {
+                        busy = true
+                        result = ForgeResult(log:"Компиляция PowerPC…")
+                        Task { @MainActor in
+                            defer { busy = false }
+                            do {
+                                result = try await Task.detached {
+                                    try ForgeResult.package(Cartridge.pulse,log:"Pulse • PowerPC\n")
+                                }.value
+                            } catch { result = ForgeResult(log:error.localizedDescription) }
+                        }
+                    } label: {
+                        Label("Собрать игру Pulse",systemImage:"gamecontroller.fill")
+                    }.disabled(busy)
+                    Text("Нажимай на кнопку в зелёной зоне. Серия попаданий даёт больше очков.").font(.footnote)
+                }
                 Section("PowerPC → ARM64") {
                     Button { importing = true } label: {
                         Label("Выбрать ISO, XEX или PPC",systemImage:"folder")
                     }.disabled(busy)
                     if busy { ProgressView("Чтение и компиляция…") }
+                    if let ipa = result.ipa {
+                        ShareLink(item:ipa) { Label("Сохранить " + ipa.lastPathComponent,systemImage:"shippingbox.fill") }
+                        Text("Подпиши и установи IPA отдельно.").font(.footnote)
+                    }
                     if let file = result.output {
                         ShareLink(item:file) { Label("Сохранить код ARM64",systemImage:"square.and.arrow.up") }
                     }
-                    Text("Компилируется одна функция без вложенных вызовов. Запуск игр и сборка игрового IPA пока недоступны.")
+                    Text("Для своих файлов доступна проверка одной функции в PPC Lab. Играм Xbox 360 нужны дополнительные системные и графические компоненты.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("Журнал") {

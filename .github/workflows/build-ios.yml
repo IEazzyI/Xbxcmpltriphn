@@ -5,22 +5,59 @@ on:
     paths:
       - 'App/**'
       - 'Core/**'
+      - 'Runtime/**'
+      - 'Tools/**'
+      - 'Tests/**'
       - '.github/workflows/build-ios.yml'
 jobs:
   build:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: Compile iOS app
+      - name: Compile unsigned iPhone runtime and compiler
         run: |
-          mkdir -p build/Payload/XboxForge.app
+          set -euo pipefail
+          APP=build/Payload/XboxForge.app
+          mkdir -p "$APP"
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          xcrun --sdk iphoneos swiftc -parse-as-library -O -target arm64-apple-ios17.0 -sdk "$SDK" App/XboxForge.swift Core/*.swift -o build/Payload/XboxForge.app/XboxForge
-          cp App/Info.plist build/Payload/XboxForge.app/
-          plutil -lint build/Payload/XboxForge.app/Info.plist
-          cd build
-          zip -qr XboxForge.ipa Payload
+          TARGET=arm64-apple-ios17.0
+          xcrun --sdk iphoneos clang -target "$TARGET" -isysroot "$SDK" -c Runtime/Slot.s -o build/Slot.o
+          xcrun --sdk iphoneos swiftc -parse-as-library -O -target "$TARGET" -sdk "$SDK" -import-objc-header Runtime/Entry.h Runtime/Runner.swift build/Slot.o -Xlinker -no_adhoc_codesign -o "$APP/Runner.dat"
+          chmod 644 "$APP/Runner.dat"
+          xcrun --sdk iphoneos swiftc -parse-as-library -O -target "$TARGET" -sdk "$SDK" App/*.swift Core/*.swift -Xlinker -no_adhoc_codesign -o "$APP/XboxForge"
+          cp App/Info.plist "$APP/"
+          plutil -lint "$APP/Info.plist"
+          (cd build && zip -qr XboxForge.ipa Payload)
+      - name: Build standalone IPA with the same Swift packager as iPhone
+        run: |
+          set -euo pipefail
+          swiftc Core/*.swift Tools/main.swift -o build/package
+          build/package build/Payload/XboxForge.app/Runner.dat build/Pulse.ipa
+          unzip -t build/XboxForge.ipa
+          unzip -q build/Pulse.ipa -d build/test
+          RUN=build/test/Payload/ForgeRun.app
+          test -x "$RUN/ForgeRun"
+          plutil -lint "$RUN/Info.plist"
+          lipo "$RUN/ForgeRun" -verify_arch arm64
+          python3 - <<'PY'
+          from pathlib import Path
+          original = Path("build/Payload/XboxForge.app/Runner.dat").read_bytes()
+          app = Path("build/test/Payload/ForgeRun.app/ForgeRun").read_bytes()
+          offset = original.index(b"FORGE_SLOT_1")-4
+          code = bytes(map(int,Path("build/pulse.s").read_text().split(".byte ")[1].split(",")))
+          assert app == original[:offset]+code+original[offset+len(code):]
+          PY
+          clang -arch arm64 Tests/Pulse.c build/pulse.s -o build/check
+          build/check
       - uses: actions/upload-artifact@v4
         with:
           name: XboxForge-unsigned
           path: build/XboxForge.ipa
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pulse-unsigned
+          path: |
+            build/Pulse.ipa
+            build/Pulse.ppc
+          if-no-files-found: error

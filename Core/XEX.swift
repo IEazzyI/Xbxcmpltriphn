@@ -41,6 +41,26 @@ struct XEX {
 struct ForgeResult {
     var log: String
     var output: URL?
+    var ipa: URL?
+
+    static func package(_ input: Data, log:String) throws -> ForgeResult {
+        let binary = try Native.compile(input)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        let out = folder.appendingPathComponent("entry.arm64.bin")
+        try binary.write(to:out,options:.atomic)
+        var result = ForgeResult(log:log+"ARM64 • \(binary.count) байт • одна функция",output:out)
+        if let template = Bundle.main.url(forResource:"Runner",withExtension:"dat") {
+            do {
+                let game = input == Cartridge.pulse
+                let dest = folder.appendingPathComponent(game ? "Pulse.ipa" : "PPC-Lab.ipa")
+                try Cartridge.archive(template:Data(contentsOf:template),source:input,destination:dest)
+                result.ipa = dest
+                result.log += game ? "\nPulse готова к подписи." : "\nPPC Lab • тест регистров, без игровых сервисов Xbox."
+            } catch { result.log += "\nIPA • " + error.localizedDescription }
+        } else { result.log += "\nШаблон IPA отсутствует." }
+        return result
+    }
 
     static func build(_ url: URL) throws -> ForgeResult {
         let access = url.startAccessingSecurityScopedResource()
@@ -98,12 +118,7 @@ struct ForgeResult {
                 let count = Int(min(65536,size-start)) & ~3
                 input = try read(start,count)
             }
-            let binary = try Native.compile(input)
-            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
-            let out = folder.appendingPathComponent("entry.arm64.bin")
-            try binary.write(to:out,options:.atomic)
-            return ForgeResult(log:log+"ARM64 • \(binary.count) байт • одна функция",output:out)
+            return try package(input,log:log)
         } catch is XEXError { return ForgeResult(log:log+"Некорректный XEX2 или границы файла.") }
         catch { return ForgeResult(log:log+error.localizedDescription) }
     }
