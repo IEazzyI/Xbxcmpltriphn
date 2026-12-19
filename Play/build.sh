@@ -15,7 +15,7 @@ mkdir "$app"
 python3 Play/dependencies.py header
 cc=(xcrun --sdk "$platform" clang -target "$target" -isysroot "$sdk")
 swift=(xcrun --sdk "$platform" swiftc -parse-as-library -target "$target" -sdk "$sdk")
-tests=()
+player_sources=(Play/Library.swift)
 if [[ "$platform" == iphoneos ]]; then
     python3 Play/dependencies.py stage "$app"
 else
@@ -35,7 +35,7 @@ else
 </dict></plist>
 PLIST
     codesign --force -s - "$fw"
-    tests=(Tests/PlayerCheck.swift)
+    player_sources+=(Tests/PlayerCheck.swift)
 fi
 
 # The lab runner remains a separate unsigned ARM64 template.
@@ -52,7 +52,7 @@ swiftc -import-objc-header Core/Forge.h Core/*.swift Tools/main.swift "$base/hos
 "${cc[@]}" -std=c++17 -O2 -c Core/Graph.cpp -o "$base/Graph.o"
 "${cc[@]}" -O2 -Ibuild/upstream -fobjc-arc -fmodules -c Play/Bridge.m -o "$base/Bridge.o"
 "${swift[@]}" -O -D FORGE_PLAY -import-objc-header Play/Bridge.h App/*.swift Core/*.swift \
-    Runtime/Runner.swift Play/Library.swift "${tests[@]}" "$base/Graph.o" "$base/Bridge.o" "$base/Pulse.o" \
+    Runtime/Runner.swift "${player_sources[@]}" "$base/Graph.o" "$base/Bridge.o" "$base/Pulse.o" \
     -lc++ -Xlinker -rpath -Xlinker @executable_path/Frameworks -o "$app/XboxForgePlay"
 plutil -lint "$app/Info.plist"
 if [[ "$platform" == iphoneos ]]; then
