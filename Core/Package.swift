@@ -47,7 +47,7 @@ enum Cartridge {
             "CFBundleIdentifier": game ? "com.xboxforge.pulse" : "com.xboxforge.block",
             "CFBundleExecutable":"ForgeRun", "CFBundleName":name,
             "CFBundleDisplayName":name, "CFBundlePackageType":"APPL",
-            "CFBundleVersion":"3","CFBundleShortVersionString":"0.3.0",
+            "CFBundleVersion":"4","CFBundleShortVersionString":"0.4.0",
             "MinimumOSVersion":"17.0","LSRequiresIPhoneOS":true,
             "UIDeviceFamily":[1,2],"UILaunchScreen":[String:String](),
             "CFBundleSupportedPlatforms":["iPhoneOS"],"ForgePulse":game

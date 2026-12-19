@@ -2,7 +2,12 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 @main struct XboxForge: App {
+    #if FORGE_PLAY
+    @UIApplicationDelegateAdaptor(PlayerDelegate.self) private var delegate
+    var body: some Scene { WindowGroup { PlayHome(engine:delegate.engine) } }
+    #else
     var body: some Scene { WindowGroup { ContentView() } }
+    #endif
 }
 struct ContentView: View {
     @State private var importing = false
@@ -48,7 +53,7 @@ struct ContentView: View {
                     if let cpp = result.cpp {
                         ShareLink(item:cpp) { Label("Сохранить исходник C++",systemImage:"chevron.left.forwardslash.chevron.right") }
                     }
-                    Text("PPC Lab проверяет функции, циклы и обращения к 64 КиБ памяти. Системные службы и графика Xbox 360 пока недоступны.")
+                    Text("PPC Lab проверяет функции, циклы и обращения к 64 КиБ памяти. Для запуска игр Xbox 360 откройте вкладку «Игры» в XboxForge Play.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("Журнал") {

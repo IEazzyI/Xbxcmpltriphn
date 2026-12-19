@@ -4,6 +4,7 @@ import AudioToolbox
 import GameController
 import Combine
 
+#if !FORGE_PLAY
 @main struct ForgeRun: App {
     var body: some Scene {
         WindowGroup {
@@ -13,6 +14,8 @@ import Combine
         }
     }
 }
+
+#endif
 
 @discardableResult
 private func execute(_ r: inout [UInt64]) -> UInt32 {

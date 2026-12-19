@@ -1,6 +1,22 @@
-# XboxForge 0.3.0
+# XboxForge 0.4.0
 
-Experimental PowerPC static compiler for iOS 17+. It can build small programs on the phone without JIT. XboxForge does not run commercial Xbox 360 games. No game content or signing material is bundled.
+## XboxForge Play • iPhone and iPad, iOS 26+
+
+Get **XboxForge-Play** from the **XboxForge Play** workflow. This is the build with the Xbox 360 runtime. It is separate from the iOS 17 compiler. No games, console keys or user credentials are bundled.
+
+1. Extract XboxForge-Play.ipa and sign it for development, keeping both embedded extensions. The app asks for extended virtual addressing, increased memory and debugging memory, and a packet tunnel. The app and extensions need separate App IDs. The distribution artifact is signed ad hoc for packaging. The signing profile must support the requested capabilities.
+2. Open **Игры → Настройки XeniOS и JIT → Developer Connection** to configure JIT on your own device. XeniOS handles the developer connection and may request approval for its local VPN. No pairing file, game or certificate is needed by GitHub Actions.
+3. Use **Добавить игру** to copy your own Xbox 360 ISO, ZAR, supported package or a single extracted folder. Select the entire folder containing default.xex and its resources. Keep GOD packages with their .data directories. A standalone program with another .xex filename can also be imported. Allow space for a local copy.
+4. Tap the title to play. Use the ellipsis for per-game settings and the runtime menu to quit. Refresh to rescan. Compatibility and performance depend on the title, OS, device and signing. JIT is required for emulation. A successful import or launch request is not proof that the game rendered a frame.
+5. The built-in Pulse demo runs directly without JIT. The compiler tab also exports standalone unsigned apps.
+
+Play hosts the Xbox 360 component of [Xenith emulators-v0.2.0](https://github.com/ibuhs/Xenith/releases/tag/emulators-v0.2.0). The loader, guest CPU, kernel/XAM services, Xenos/Metal renderer, input and audio come from X360iOS (XeniOS/Xenia). The build takes only that component, StikJIT and its two support extensions from the hash-pinned release. See [source and build scripts](https://github.com/ibuhs/Xenith/tree/c6332207adb7951a66606db4ed76d0fd3adc2ca2/emulators/xbox360), Play/Credits.txt and the in-app notices. The dependency stays separate from the compiler-only distribution.
+
+Build with Xcode 26 or later on Apple silicon in a clean checkout using `bash Play/build.sh iphoneos`. The device job checks the actual framework's ABI, architecture, dependent libraries, bundle signatures and IPA contents. The simulator job uses a test-only Objective-C fixture to exercise the host contract and the actual compiled Pulse scoring routine. It cannot run the device framework or establish retail compatibility.
+
+## XboxForge compiler • iOS 17+
+
+Experimental PowerPC static compiler for iOS 17+. It can build small programs on the phone without JIT. The compiler alone cannot run commercial Xbox 360 titles. No game content or signing material is bundled.
 
 ## Try the build
 
@@ -20,7 +36,7 @@ The design follows the ahead-of-time analysis and generation approach used in [R
 
 The 0.3 ABI changes both the arguments and the return type. See Runtime/Entry.h. Supply 32 host-endian uint64_t GPRs and a separate 65536-byte RAM buffer. The runner zeros RAM for each invocation and starts r1 at 0xff00 on reset. Guest addresses use the low 32 bits. LR starts at 0xfffffffc, CTR at zero. The compiler supports relative b/bl, blr, CR0 word comparisons, conditional and CTR loops, LR and CTR moves, selected integer arithmetic and logical operations, rlwinm, and immediate byte, halfword, word and doubleword memory transfers. The runner stops after 65536 instructions. A failing run can leave partial register updates.
 
-No general executable loader, LZX, GOD, Xbox system calls, threads, game memory map, Xenos renderer, audio, or title-specific patches are included. The test programs exercise the compiler only.
+This compiler does not include a general executable loader, LZX, GOD, Xbox system calls, threads, game memory map, Xenos renderer, audio, or title-specific patches. The test programs exercise the compiler only.
 
 ## Verify
 

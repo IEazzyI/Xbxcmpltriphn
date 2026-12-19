@@ -1,0 +1,42 @@
+name: XboxForge Play
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'Play/**'
+      - 'App/**'
+      - 'Core/**'
+      - 'Runtime/**'
+      - 'Tools/**'
+      - 'Tests/Player*'
+      - '.github/workflows/play.yml'
+permissions:
+  contents: read
+jobs:
+  play:
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [iphoneos, iphonesimulator]
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select Xcode with iOS 26
+        run: |
+          set -euo pipefail
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          echo "DEVELOPER_DIR=$XCODE/Contents/Developer" >> "$GITHUB_ENV"
+      - name: Build player
+        run: bash Play/build.sh ${{ matrix.platform }}
+      - name: Verify import, controls and return with simulator fixture
+        if: matrix.platform == 'iphonesimulator'
+        run: bash Play/smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'iphoneos'
+        with:
+          name: XboxForge-Play
+          path: build/play-iphoneos/XboxForge-Play.ipa
+          if-no-files-found: error

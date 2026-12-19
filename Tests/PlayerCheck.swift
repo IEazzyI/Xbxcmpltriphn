@@ -1,0 +1,47 @@
+#if targetEnvironment(simulator) && FORGE_PLAY
+import Foundation
+import UIKit
+
+@MainActor func testPlayer(_ library:GameLibrary) async {
+    func waitIdle() async {
+        for _ in 0..<200 {
+            if library.ready && !library.busy { return }
+            try? await Task.sleep(nanoseconds:50_000_000)
+        }
+        fatalError("Player stalled: " + (library.error ?? library.state))
+    }
+    await waitIdle()
+    let dir = FileManager.default.temporaryDirectory
+    let bad = dir.appendingPathComponent("default.xex")
+    try! Data("fixture".utf8).write(to:bad)
+    library.add(bad)
+    await waitIdle()
+    precondition(library.catalog.isEmpty && library.error != nil)
+    library.error = nil
+    let sample = dir.appendingPathComponent("Contract.iso")
+    try! Data("fixture".utf8).write(to:sample)
+    library.add(sample)
+    await waitIdle()
+    guard let game = library.catalog.first else { fatalError("missing import") }
+    precondition(game.count==2 && game.titleID=="00000001" && !library.running)
+    library.settings()
+    await waitIdle()
+    library.settings(game)
+    await waitIdle()
+    for _ in 0...1 {
+        library.play(game)
+        precondition(library.canStop && library.running && library.disabled)
+        library.play(game)
+        library.quit()
+        await waitIdle()
+    }
+    precondition(library.error==nil && !library.running)
+    var regs = [UInt64](repeating:0,count:32)
+    regs[3]=55; regs[4]=55; regs[8]=3
+    var ram = [UInt8](repeating:0,count:65536)
+    precondition(forge_entry(&regs,&ram)==0 && regs[5]==1 && regs[8]==3)
+    let docs = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
+    try! Data("PASS simulator adapter, import validation, settings, two start/stop cycles and native Pulse".utf8)
+        .write(to:docs.appendingPathComponent("play.txt"),options:.atomic)
+}
+#endif
