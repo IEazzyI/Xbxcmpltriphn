@@ -27,7 +27,8 @@ jobs:
         run: |
           APP=XboxForge.app
           SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
-          xcrun --sdk iphonesimulator swiftc -parse-as-library -target arm64-apple-ios17.0-simulator -sdk "$SDK" App/*.swift Core/*.swift -o "$APP/XboxForge"
+          xcrun --sdk iphonesimulator clang++ -std=c++17 -O2 -target arm64-apple-ios17.0-simulator -isysroot "$SDK" -c Core/Graph.cpp -o graph.o
+          xcrun --sdk iphonesimulator swiftc -parse-as-library -target arm64-apple-ios17.0-simulator -sdk "$SDK" -import-objc-header Core/Forge.h App/*.swift Core/*.swift graph.o -lc++ -o "$APP/XboxForge"
           cp App/Info.plist "$APP/"
       - name: Sign the simulator build
         run: codesign --force -s - XboxForge.app
@@ -45,6 +46,15 @@ jobs:
           xcrun simctl launch "$DEVICE" com.xboxforge.compiler --test-export
           DIR=$(xcrun simctl get_app_container "$DEVICE" com.xboxforge.compiler data)
           for i in {1..45}; do test -f "$DIR/Documents/Pulse.ipa" && break; sleep 1; done
+          unzip -q "$DIR/Documents/PPC-Lab.ipa" -d Lab
+          LAB=Lab/Payload/ForgeRun.app
+          plutil -replace CFBundleSupportedPlatforms.0 -string iPhoneSimulator "$LAB/Info.plist"
+          codesign --force -s - "$LAB"
+          xcrun simctl install "$DEVICE" "$LAB"
+          xcrun simctl launch "$DEVICE" com.xboxforge.block --test-sum
+          RESULT=$(xcrun simctl get_app_container "$DEVICE" com.xboxforge.block data)
+          for i in {1..45}; do test -f "$RESULT/Documents/sum.txt" && break; sleep 1; done
+          grep PASS "$RESULT/Documents/sum.txt"
           unzip -q "$DIR/Documents/Pulse.ipa"
           RUN=Payload/ForgeRun.app
           plutil -replace CFBundleSupportedPlatforms.0 -string iPhoneSimulator "$RUN/Info.plist"

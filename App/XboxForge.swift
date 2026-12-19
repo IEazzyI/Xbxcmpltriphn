@@ -8,27 +8,32 @@ struct ContentView: View {
     @State private var importing = false
     @State private var busy = false
     @State private var result = ForgeResult(log:"Выберите файл для анализа.")
+    @MainActor private func compile(_ input: Data, name: String) {
+        busy = true
+        result = ForgeResult(log:"Компиляция PowerPC…")
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                result = try await Task.detached {
+                    try ForgeResult.package(input,log:name+" • PowerPC\n")
+                }.value
+            } catch { result = ForgeResult(log:error.localizedDescription) }
+        }
+    }
     var body: some View {
         NavigationStack {
             List {
                 Section("Запуск без JIT") {
-                    Button {
-                        busy = true
-                        result = ForgeResult(log:"Компиляция PowerPC…")
-                        Task { @MainActor in
-                            defer { busy = false }
-                            do {
-                                result = try await Task.detached {
-                                    try ForgeResult.package(Cartridge.pulse,log:"Pulse • PowerPC\n")
-                                }.value
-                            } catch { result = ForgeResult(log:error.localizedDescription) }
-                        }
-                    } label: {
+                    Button { compile(Cartridge.pulse, name:"Pulse") } label: {
                         Label("Собрать игру Pulse",systemImage:"gamecontroller.fill")
                     }.disabled(busy)
                     Text("Нажимай на кнопку в зелёной зоне. Серия попаданий даёт больше очков.").font(.footnote)
                 }
                 Section("PowerPC → ARM64") {
+                    Button { compile(Cartridge.sum, name:"Сумма 1…10") } label: {
+                        Label("Собрать тест функций",systemImage:"function")
+                    }.disabled(busy)
+                    Text("В PPC Lab введи 0 в r3 и нажми «Выполнить ARM64». После вызова функции и 10 повторов в r3 будет 55 (0x37).").font(.footnote)
                     Button { importing = true } label: {
                         Label("Выбрать ISO, XEX или PPC",systemImage:"folder")
                     }.disabled(busy)
@@ -40,7 +45,10 @@ struct ContentView: View {
                     if let file = result.output {
                         ShareLink(item:file) { Label("Сохранить код ARM64",systemImage:"square.and.arrow.up") }
                     }
-                    Text("Для своих файлов доступна проверка одной функции в PPC Lab. Играм Xbox 360 нужны дополнительные системные и графические компоненты.")
+                    if let cpp = result.cpp {
+                        ShareLink(item:cpp) { Label("Сохранить исходник C++",systemImage:"chevron.left.forwardslash.chevron.right") }
+                    }
+                    Text("PPC Lab проверяет функции, циклы и обращения к 64 КиБ памяти. Системные службы и графика Xbox 360 пока недоступны.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("Журнал") {
@@ -56,6 +64,9 @@ struct ContentView: View {
                     result = try ForgeResult.package(Cartridge.pulse,log:"Test")
                     guard let ipa = result.ipa else { fatalError(result.log) }
                     let documents = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
+                    let lab = try ForgeResult.package(Cartridge.sum,log:"Test")
+                    guard let labIPA = lab.ipa else { fatalError(lab.log) }
+                    try Data(contentsOf:labIPA).write(to:documents.appendingPathComponent("PPC-Lab.ipa"),options:.atomic)
                     try Data(contentsOf:ipa).write(to:documents.appendingPathComponent("Pulse.ipa"),options:.atomic)
                 } catch { fatalError(error.localizedDescription) }
             }

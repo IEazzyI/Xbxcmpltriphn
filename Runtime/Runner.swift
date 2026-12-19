@@ -14,27 +14,47 @@ import Combine
     }
 }
 
-private func execute(_ r: inout [UInt64]) {
+@discardableResult
+private func execute(_ r: inout [UInt64]) -> UInt32 {
     precondition(r.count == 32)
-    r.withUnsafeMutableBufferPointer { buf in forge_entry(buf.baseAddress!) }
+    var ram = [UInt8](repeating:0,count:65536)
+    return r.withUnsafeMutableBufferPointer { buf in
+        ram.withUnsafeMutableBufferPointer { bytes in
+            forge_entry(buf.baseAddress!,bytes.baseAddress!)
+        }
+    }
 }
 
 struct RegisterView: View {
-    @State private var regs = [UInt64](repeating:0,count:32)
+    private static func initial() -> [UInt64] {
+        var r = [UInt64](repeating:0,count:32)
+        r[1] = 0xff00
+        return r
+    }
+    @State private var regs = RegisterView.initial()
+    @State private var status = ""
     @State private var argument = "0"
     @State private var runs = 0
     var body: some View {
         NavigationStack {
             List {
-                Section("Проверка функции PowerPC") {
+                Section("Программа PowerPC") {
                     TextField("r3 · целое число",text:$argument).keyboardType(.numbersAndPunctuation)
                     Button("Выполнить ARM64") {
                         guard let n = Int64(argument) else { return }
                         regs[3] = UInt64(bitPattern:n)
-                        execute(&regs)
+                        let code = execute(&regs)
+                        switch code {
+                        case 0: status = "Завершено"
+                        case 1: status = "Остановлено после 65 536 инструкций"
+                        case 2: status = "Адрес за пределами 64 КиБ"
+                        default: status = "Недопустимый возврат или условие"
+                        }
                         runs += 1
                     }.disabled(Int64(argument) == nil)
-                    Button("Обнулить") { regs = Array(repeating:0,count:32); runs = 0; argument = "0" }
+                    Button("Обнулить") { regs = Self.initial(); runs = 0; argument = "0"; status = "" }
+                    if !status.isEmpty { Text(status).font(.headline) }
+                    Text("Память очищается перед запуском. Регистры сохраняются до сброса. Начальный r1 = 0xFF00.").font(.footnote)
                 }
                 Section("Регистры • запусков \(runs)") {
                     ForEach(0..<32,id:\.self) { i in
@@ -42,6 +62,16 @@ struct RegisterView: View {
                     }
                 }
             }.navigationTitle("PPC Lab")
+            #if targetEnvironment(simulator)
+            .task {
+                if CommandLine.arguments.contains("--test-sum") {
+                    var check = Self.initial()
+                    precondition(execute(&check) == 0 && check[3] == 55 && check[1] == 0xff00)
+                    let docs = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
+                    try! Data("PASS".utf8).write(to:docs.appendingPathComponent("sum.txt"),options:.atomic)
+                }
+            }
+            #endif
         }
     }
 }
@@ -102,10 +132,10 @@ struct PulseView: View {
             if CommandLine.arguments.contains("--test-score") {
                 var check = [UInt64](repeating:0,count:32)
                 check[3] = 40; check[4] = 40; check[8] = 3
-                execute(&check)
+                precondition(execute(&check) == 0)
                 precondition(check[5] == 1 && check[6] == 1 && check[8] == 3)
                 check[3] = 80
-                execute(&check)
+                precondition(execute(&check) == 0)
                 precondition(check[5] == 1 && check[6] == 0 && check[8] == 2)
                 let docs = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
                 try! Data("PASS".utf8).write(to:docs.appendingPathComponent("score.txt"),options:.atomic)

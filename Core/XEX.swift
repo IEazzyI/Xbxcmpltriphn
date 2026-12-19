@@ -42,19 +42,23 @@ struct ForgeResult {
     var log: String
     var output: URL?
     var ipa: URL?
+    var cpp: URL?
 
-    static func package(_ input: Data, log:String) throws -> ForgeResult {
-        let binary = try Native.compile(input)
+    static func package(_ input: Data, log:String, base:UInt32 = 0, entry:UInt32 = 0) throws -> ForgeResult {
+        let product = try Native.translate(input,base:base,entry:entry)
+        let binary = product.binary
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
         let out = folder.appendingPathComponent("entry.arm64.bin")
         try binary.write(to:out,options:.atomic)
-        var result = ForgeResult(log:log+"ARM64 • \(binary.count) байт • одна функция",output:out)
+        let source = folder.appendingPathComponent("entry.cpp")
+        try product.source.write(to:source,atomically:true,encoding:.utf8)
+        var result = ForgeResult(log:log+product.report+"\nARM64 • \(binary.count) байт",output:out,cpp:source)
         if let template = Bundle.main.url(forResource:"Runner",withExtension:"dat") {
             do {
-                let game = input == Cartridge.pulse
+                let game = product.isPulse
                 let dest = folder.appendingPathComponent(game ? "Pulse.ipa" : "PPC-Lab.ipa")
-                try Cartridge.archive(template:Data(contentsOf:template),source:input,destination:dest)
+                try Cartridge.archive(template:Data(contentsOf:template),product:product,destination:dest)
                 result.ipa = dest
                 result.log += game ? "\nPulse готова к подписи." : "\nPPC Lab • тест регистров, без игровых сервисов Xbox."
             } catch { result.log += "\nIPA • " + error.localizedDescription }
@@ -97,6 +101,7 @@ struct ForgeResult {
                 guard found else { throw CompileFailure("Раздел XDVDFS не найден") }
             }
             let input: Data
+            var codeBase: UInt32 = 0, startPC: UInt32 = 0
             if ext == "ppc" {
                 guard size <= 65536 else { throw CompileFailure("Блок PPC больше 64 КиБ") }
                 input = try read(0,Int(size))
@@ -139,12 +144,18 @@ struct ForgeResult {
                 log += "Шифрование: \(encryption == 0 ? "нет" : "да") • сжатие: \(label)\n"
                 guard encryption == 0 else { throw CompileFailure("Зашифрованный XEX. Анализ заголовков завершён, код не загружен.") }
                 let pe = UInt64(x.executableOffset)
-                let rva = UInt64(entry-base)
+                guard base % 4 == 0 else { throw XEXError.malformed }
+                let entryRVA = UInt64(entry-base)
+                // Include helpers placed before the entry point as well as after it.
+                let rva = entryRVA - min(65536,entryRVA)
+                let windowEnd = entryRVA + 65536
+                codeBase = base + UInt32(rva)
+                startPC = entry
                 if compression == 0 {
                     guard try read(pe,2) == Data("MZ".utf8) else { throw CompileFailure("Нет сигнатуры MZ") }
                     let start = pe + rva
-                    guard start < size else { throw XEXError.malformed }
-                    input = try read(start,Int(min(65536,size-start)) & ~3)
+                    guard pe + entryRVA < size else { throw XEXError.malformed }
+                    input = try read(start,Int(min(windowEnd-rva,size-start)) & ~3)
                 } else if compression == 1 {
                     // Read only the entry window of a sparse image. Do not
                     // allocate the entire virtual image or its zero runs.
@@ -152,14 +163,14 @@ struct ForgeResult {
                     guard length >= 16, length <= 524296, length % 8 == 0 else { throw XEXError.malformed }
                     let table = try header(info,length)
                     var disk = pe, va: UInt64 = 0
-                    var window = Data(count:65536)
+                    var window = Data(count:Int(windowEnd-rva))
                     for i in stride(from:8,to:length,by:8) {
                         let n = UInt64(u32(table,i)), zero = UInt64(u32(table,i+4))
                         guard disk+n <= size, va+n+zero <= 0x100000000 else { throw XEXError.malformed }
                         if i == 8 {
                             guard n >= 2, try read(pe,2) == Data("MZ".utf8) else { throw XEXError.malformed }
                         }
-                        let low = max(va,rva), high = min(va+n,rva+65536)
+                        let low = max(va,rva), high = min(va+n,windowEnd)
                         if high > low {
                             let fragment = try read(disk+(low-va),Int(high-low))
                             window.replaceSubrange(Int(low-rva)..<Int(high-rva),with:fragment)
@@ -167,11 +178,11 @@ struct ForgeResult {
                         va += n+zero
                         disk += n
                     }
-                    guard rva < va else { throw XEXError.malformed }
-                    input = window.prefix(Int(min(65536,va-rva)) & ~3)
+                    guard entryRVA < va else { throw XEXError.malformed }
+                    input = window.prefix(Int(min(windowEnd-rva,va-rva)) & ~3)
                 } else { throw CompileFailure("Сжатие \(label) пока не поддерживается.") }
             }
-            return try package(input,log:log)
+            return try package(input,log:log,base:codeBase,entry:startPC)
         } catch is XEXError { return ForgeResult(log:log+"Некорректный XEX2 или границы файла.") }
         catch { return ForgeResult(log:log+error.localizedDescription) }
     }

@@ -1,20 +1,27 @@
-# XboxForge 0.2
+# XboxForge 0.3.0
 
-Experimental iPhone PowerPC compiler, targeting iOS 17 and up. No game assets, certificates or JIT required for the bundled test. Get the unsigned archives from Build XboxForge IPA under Actions.
+Experimental PowerPC static compiler for iOS 17+. It can build small programs on the phone without JIT. XboxForge does not run commercial Xbox 360 games. No game content or signing material is bundled.
 
-## Quick check
+## Try the build
 
-* Sign and install XboxForge. Select **Собрать игру Pulse**, then save Pulse.ipa, sign and install it. Alternatively use the prebuilt Pulse-unsigned artifact. Press the button or gamepad A while the white cursor overlaps the green zone.
-* Pulse is an original compiler test. The score, streak and lives are computed by the translated PPC function. SwiftUI handles display, input and timing. A successful Pulse launch does not demonstrate compatibility with retail Xbox 360 titles.
-* Importing a different supported function exports PPC Lab, a standalone register test with an editable r3. It uses the same bundle identifier for subsequent tests. The original binary export is still available.
-* To inspect Far Cry 3, import the Xbox 360 ISO or default.xex and share the log. XboxForge recognizes title ID 5553088C. Header recognition is independent of executable support. No files are uploaded.
+Download XboxForge-unsigned under Actions → Build XboxForge IPA. Sign and install XboxForge. Each exported IPA also needs signing.
 
-## Scope
+* **Собрать тест функций** builds PPC Lab. Set r3 to 0 and run. The expected value is 55 (hex 37). Two functions save the link register to a guest stack frame, sum ten numbers with a CTR loop and store the answer in big-endian order. The PPC-Lab-unsigned artifact also contains this app, Sum.ppc and Sum.cpp.
+* **Собрать игру Pulse** builds an original timing demo. Press A or tap while the white cursor is inside the green zone. PPC computes the score, streak and lives. SwiftUI handles display, input and timing.
+* **Выбрать ISO, XEX или PPC** reads the file locally and exports plain C++17, AArch64 bytes and, if the code fits, a standalone PPC Lab IPA. All PPC Lab exports use the same bundle identifier. Reset the registers between independent tests.
 
-The compiler processes a single big-endian .ppc function of up to 64 KiB, an entry window of a plain mapped or Basic XEX2, or default.xex at the root of an XDVDFS image. It cannot run Far Cry 3. Missing pieces include the general loader, GOD, LZX, memory and thread runtime, Xbox system libraries, game-specific initialization, Xenos rendering, game audio and input APIs. Encrypted images stop at metadata. Files using unsupported instructions fail explicitly.
+## How it works
 
-The native code takes a pointer to 32 host-endian UInt64 GPRs in x0. The subset includes addi, addis, ori, oris, xori, xoris, add, subf, and, or, xor, forward relative b, CR0 cmpwi/cmplwi fused with a forward conditional branch and blr. No calls or loops. A reserved section in our unsigned ARM64 runner receives the compiler output at packaging time. Sign the completed IPA externally.
+The design follows the ahead-of-time analysis and generation approach used in [ReXGlue](https://github.com/rexglue/rexglue-sdk) and [NativeiOSPorts](https://github.com/ibuhs/NativeiOSPorts). XboxForge implements its own small compiler. It does not bundle those projects, Xenith or XeniOS.
 
-## Verification
+1. Read a big-endian .ppc program up to 64 KiB, a plain mapped or Basic XEX2, or root default.xex in an XDVDFS ISO. XEX analysis includes up to 64 KiB on either side of the entry address. Encrypted XEX files stop after metadata. Title ID 5553088C identifies Far Cry 3 only.
+2. Discover reachable instructions, direct calls and their continuations. Validate both sides of conditional branches. Reject unsupported instructions and escapes from the window. Return destinations are limited to the 256 allowed call sites and the initial return sentinel.
+3. Lower the same graph to C++ and ARM64. The phone packages ARM64 directly into a 256 KiB section of the unsigned runner. It requires no C++ toolchain on the device. Larger outputs can be exported separately if branch ranges permit.
 
-Test PPC core builds synthetic XEX and ISO fixtures. Build XboxForge IPA checks ZIP integrity, executable permissions, plist, ARM64 and exact emitted bytes, then executes the same Pulse code on Apple silicon across 7,777 cursor/target pairs. These tests do not use a retail game.
+The 0.3 ABI changes both the arguments and the return type. See Runtime/Entry.h. Supply 32 host-endian uint64_t GPRs and a separate 65536-byte RAM buffer. The runner zeros RAM for each invocation and starts r1 at 0xff00 on reset. Guest addresses use the low 32 bits. LR starts at 0xfffffffc, CTR at zero. The compiler supports relative b/bl, blr, CR0 word comparisons, conditional and CTR loops, LR and CTR moves, selected integer arithmetic and logical operations, rlwinm, and immediate byte, halfword, word and doubleword memory transfers. The runner stops after 65536 instructions. A failing run can leave partial register updates.
+
+No general executable loader, LZX, GOD, Xbox system calls, threads, game memory map, Xenos renderer, audio, or title-specific patches are included. The test programs exercise the compiler only.
+
+## Verify
+
+Run `bash Tests/graph.sh` on Linux or macOS with Python 3 and a C++17 compiler. It compiles and executes generated C++ and checks rejected inputs. Apple silicon also executes the generated ARM64. GitHub Actions checks XEX and ISO fixtures, validates unsigned IPA contents and tests both apps in iOS Simulator.

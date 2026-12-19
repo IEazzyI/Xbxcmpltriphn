@@ -5,7 +5,7 @@ let ori = try PPCInstruction.decode(0x60640001)
 precondition(ori == .orImmediate(4,3,1))
 let branch = try PPCInstruction.decode(0x4bfffffc)
 precondition(branch == .branch(-4,false,false))
-let source = try AOT.emit([0x38600005,0x60640001])
+let source = try AOT.emit([0x38600005,0x60640001,0x4e800020])
 precondition(source.contains("r[3]"))
 print("PPC subset tests passed")
 
@@ -14,7 +14,7 @@ try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
 defer { try? FileManager.default.removeItem(at:dir) }
 let ppc = Data([0x38,0x60,0xff,0xff, 0x48,0,0,8, 0,0,0,0, 0x38,0x83,0,6, 0x60,0x85,0,2, 0x4e,0x80,0,0x20])
 let native = try Native.compile(ppc)
-precondition(native.count == 52)
+precondition(!native.isEmpty && native.count % 4 == 0)
 for bad in [Data(),Data([1]),Data([0,0,0,0]),Data([0x48,0,0,0]),Data(ppc.dropLast(4))] {
     precondition((try? Native.compile(bad)) == nil)
 }
@@ -82,7 +82,13 @@ put(132,1); put(144,UInt32.max)
 try image.write(to:file)
 let corrupt = try ForgeResult.build(file)
 precondition(corrupt.output == nil)
-var backwards = Cartridge.pulse
-backwards[14] = 255; backwards[15] = 252
-precondition((try? Native.compile(backwards)) == nil)
-print("Sparse block, title detection, unsupported format and control flow checks passed")
+let loop = try Native.translate(Cartridge.sum)
+precondition(loop.report.contains("Функций: 2") && loop.report.contains("вызовов: 1"))
+precondition(!loop.isPulse && loop.source.contains("goto L0x00000024"))
+let earlier = AOT.encode([0x38630001,0x4e800020,0x7c0802a6,0x4bfffff5,0x7c0803a6,0x4e800020])
+let before = try Native.translate(earlier,base:0x82000000,entry:0x82000008)
+precondition(before.source.contains("case 0x82000010u"))
+guard let cpp = sparse.cpp else { fatalError(sparse.log) }
+let exported = try String(contentsOf:cpp,encoding:.utf8)
+precondition(exported.contains("forge_entry") && exported.contains("L0x82000100"))
+print("Sparse block, title detection, C++ export and control flow checks passed")

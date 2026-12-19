@@ -10,21 +10,26 @@ enum Cartridge {
             0x38c60001, 0x7ca53214, 0x38e00001, 0x4e800020,
             0x38c00000, 0x38e00000, 0x3908ffff, 0x4e800020
         ]
-        var data = Data()
-        for word in words {
-            var n = word.bigEndian
-            withUnsafeBytes(of:&n) { data.append(contentsOf:$0) }
-        }
-        return data
+        return AOT.encode(words)
     }()
+
+    // r3 += 10+9+...+1. The caller saves LR in a stack frame and the
+    // helper uses CTR. The word at 0x20 demonstrates big-endian storage.
+    static let sum = AOT.encode([
+        0x7c0802a6, 0x9421ffe0, 0xf8010010, 0x48000019,
+        0xe8010010, 0x38210020, 0x7c0803a6, 0x90600020,
+        0x4e800020, 0x3880000a, 0x7c8903a6, 0x7c632214,
+        0x3884ffff, 0x4200fff8, 0x4e800020
+    ])
 
     // The reserved section belongs to the project's unsigned runner at build
     // time. Only compiler-generated instructions may enter this section.
-    static func link(template: Data, source: Data) throws -> Data {
-        let code = try Native.compile(source)
+    private static func link(template: Data, product: Native.Product) throws -> Data {
+        let code = product.binary
+        guard code.count <= 262144 else { throw CompileFailure("Код не помещается в 256 КиБ.") }
         let marker = Data([0xc0,0x03,0x5f,0xd6]) + Data("FORGE_SLOT_1".utf8)
         guard let slot = template.range(of:marker), slot.lowerBound % 4 == 0,
-              template.count - slot.lowerBound >= 262144, code.count <= 262144,
+              template.count - slot.lowerBound >= 262144,
               template[slot.upperBound..<slot.lowerBound+262144].allSatisfy({$0 == 0}),
               template.range(of:marker,options:[],in:slot.upperBound..<template.count) == nil else {
             throw CompileFailure("Ошибка секции ARM64 в шаблоне приложения.")
@@ -34,15 +39,15 @@ enum Cartridge {
         return executable
     }
 
-    static func archive(template: Data, source: Data, destination: URL) throws {
-        let binary = try link(template:template,source:source)
-        let game = source == pulse
+    static func archive(template: Data, product: Native.Product, destination: URL) throws {
+        let binary = try link(template:template,product:product)
+        let game = product.isPulse
         let name = game ? "Pulse" : "PPC Lab"
         let fields: [String:Any] = [
             "CFBundleIdentifier": game ? "com.xboxforge.pulse" : "com.xboxforge.block",
             "CFBundleExecutable":"ForgeRun", "CFBundleName":name,
             "CFBundleDisplayName":name, "CFBundlePackageType":"APPL",
-            "CFBundleVersion":"2","CFBundleShortVersionString":"0.2.0",
+            "CFBundleVersion":"3","CFBundleShortVersionString":"0.3.0",
             "MinimumOSVersion":"17.0","LSRequiresIPhoneOS":true,
             "UIDeviceFamily":[1,2],"UILaunchScreen":[String:String](),
             "CFBundleSupportedPlatforms":["iPhoneOS"],"ForgePulse":game

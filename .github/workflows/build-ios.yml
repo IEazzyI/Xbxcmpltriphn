@@ -24,15 +24,18 @@ jobs:
           xcrun --sdk iphoneos clang -target "$TARGET" -isysroot "$SDK" -c Runtime/Slot.s -o build/Slot.o
           xcrun --sdk iphoneos swiftc -parse-as-library -O -target "$TARGET" -sdk "$SDK" -import-objc-header Runtime/Entry.h Runtime/Runner.swift build/Slot.o -Xlinker -no_adhoc_codesign -o "$APP/Runner.dat"
           chmod 644 "$APP/Runner.dat"
-          xcrun --sdk iphoneos swiftc -parse-as-library -O -target "$TARGET" -sdk "$SDK" App/*.swift Core/*.swift -Xlinker -no_adhoc_codesign -o "$APP/XboxForge"
+          xcrun --sdk iphoneos clang++ -std=c++17 -O2 -target "$TARGET" -isysroot "$SDK" -c Core/Graph.cpp -o graph.o
+          xcrun --sdk iphoneos swiftc -parse-as-library -O -target "$TARGET" -sdk "$SDK" -import-objc-header Core/Forge.h App/*.swift Core/*.swift graph.o -lc++ -Xlinker -no_adhoc_codesign -o "$APP/XboxForge"
           cp App/Info.plist "$APP/"
           plutil -lint "$APP/Info.plist"
           (cd build && zip -qr XboxForge.ipa Payload)
       - name: Build standalone IPA with the same Swift packager as iPhone
         run: |
           set -euo pipefail
-          swiftc Core/*.swift Tools/main.swift -o build/package
+          clang++ -std=c++17 -O2 -c Core/Graph.cpp -o build/host.o
+          swiftc -import-objc-header Core/Forge.h Core/*.swift Tools/main.swift build/host.o -lc++ -o build/package
           build/package build/Payload/XboxForge.app/Runner.dat build/Pulse.ipa
+          unzip -t build/PPC-Lab.ipa
           unzip -t build/XboxForge.ipa
           unzip -q build/Pulse.ipa -d build/test
           RUN=build/test/Payload/ForgeRun.app
@@ -60,4 +63,12 @@ jobs:
           path: |
             build/Pulse.ipa
             build/Pulse.ppc
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PPC-Lab-unsigned
+          path: |
+            build/PPC-Lab.ipa
+            build/Sum.ppc
+            build/Sum.cpp
           if-no-files-found: error
