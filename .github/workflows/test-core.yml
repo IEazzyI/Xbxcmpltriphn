@@ -1,0 +1,8 @@
+name: Test PPC core
+on: [push, workflow_dispatch]
+jobs:
+  test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: swiftc Core/PPC.swift Core/AOT.swift Tests/main.swift -o /tmp/ppc-tests && /tmp/ppc-tests
