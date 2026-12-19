@@ -5,4 +5,17 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - run: swiftc Core/PPC.swift Core/AOT.swift Tests/main.swift -o /tmp/ppc-tests && /tmp/ppc-tests
+      - run: |
+          swiftc Core/*.swift Tests/main.swift -o /tmp/ppc-tests
+          /tmp/ppc-tests
+          cat > harness.c <<'EOF'
+          #include <stdint.h>
+          extern void entry(uint64_t*);
+          int main(void) {
+            uint64_t r[32] = {123};
+            entry(r);
+            return !(r[0]==123 && r[3]==UINT64_MAX && r[4]==5 && r[5]==7);
+          }
+          EOF
+          clang -arch arm64 harness.c entry.s -o /tmp/native-check
+          /tmp/native-check
