@@ -27,7 +27,19 @@ struct ContentView: View {
                 let file = try FileHandle(forReadingFrom: url)
                 defer { try? file.close() }
                 let data = try file.read(upToCount: 24) ?? Data()
-                report = url.lastPathComponent + "\n" + XEXInspector.inspect(data)
+                if url.pathExtension.lowercased() == "iso" {
+                    var listing: String? = nil
+                    for offset: UInt64 in [0, 0x0FD90000, 0x02080000] {
+                        let disc = XDVDFS(file: file, partitionOffset: offset)
+                        if let root = try? disc.root(), let entries = try? disc.entries(sector: root.sector, size: root.size) {
+                            listing = entries.map { ($0.directory ? "[DIR] " : "") + $0.name + " — " + String($0.size) + " bytes" }.joined(separator: "\n")
+                            break
+                        }
+                    }
+                    report = listing ?? "XDVDFS не найден"
+                } else {
+                    report = url.lastPathComponent + "\n" + XEXInspector.inspect(data)
+                }
             } catch { report = error.localizedDescription }
         }
     }
