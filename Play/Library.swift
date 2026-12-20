@@ -30,6 +30,24 @@ func runLocalPowerPC(_ program: Data, _ regs: inout [UInt64]) -> UInt32 {
     }
 }
 
+private func checkVectorCPU() -> Bool {
+    // Generate two distinct byte sequences, merge their upper halfwords and
+    // use the last word of the result as input for VMX128 vertex unpacking.
+    let code = AOT.encode([
+        0x7c00000c, 0x7da0004c,             // lvsl v0 / lvsr v13
+        0x1000684c, 0x7c0029ce,             // vmrghh v0,v0,v13 / stvx
+        0x13e028c7, 0x1be4fff5, 0x13e031c7, // lvx128 / vupkd3d128 / stvx128
+        0x80650000, 0x8085000c,             // read first and last merged words
+        0x80e60000, 0x81060004, 0x81260008, 0x8146000c, 0x4e800020
+    ])
+    var r = [UInt64](repeating:0,count:32)
+    r[5] = 0x100
+    r[6] = 0x110
+    guard runLocalPowerPC(code, &r) == 0 else { return false }
+    return r[3] == 0x00011011 && r[4] == 0x06071617 &&
+        r[7] == 0x40400607 && r[8] == 0x40401617 && r[9] == 0 && r[10] == 0x3f800000
+}
+
 @MainActor final class PlayerDelegate: NSObject, UIApplicationDelegate {
     let engine = XFEngine()
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
@@ -74,6 +92,7 @@ func runLocalPowerPC(_ program: Data, _ regs: inout [UInt64]) -> UInt32 {
         probe[1] = 0xff00
         let passed = runLocalPowerPC(Cartridge.sum, &probe)==0 && probe[3]==55 && probe[1]==0xff00
         record(passed ? "PowerPC без JIT • тест стека и вызовов пройден" : "Сбой теста PowerPC")
+        record(checkVectorCPU() ? "VMX и VMX128 • тест пройден" : "Сбой теста VMX и VMX128")
     }
 
     var busy: Bool { scanning || sheet || running }

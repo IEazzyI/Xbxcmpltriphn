@@ -22,6 +22,8 @@ import UIKit
     trace("launch")
     await waitIdle()
     precondition(library.log.contains { $0.hasPrefix("Metal") })
+    precondition(library.log.contains("VMX и VMX128 • тест пройден"))
+    trace("VMX merge and VMX128 unpack passed")
     let info = Bundle.main.infoDictionary!
     precondition(info["UIFileSharingEnabled"] as? Bool == true)
     precondition(info["LSSupportsOpeningDocumentsInPlace"] as? Bool == true)

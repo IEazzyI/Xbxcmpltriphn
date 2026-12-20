@@ -152,7 +152,110 @@ static void testPackedVectors() {
   puts("PASS 65536 SHORT and Xenon half encodings, 128 vector registers, all D3D formats, saturation and bounds");
 }
 
+static void testIntegerVectors() {
+  Context c;
+  InstructionBus bus{{c},0x8241fac4};
+  c.lr=0xbcbcbcbc;
+  forge::PowerPC<Context,InstructionBus> cpu{c,bus};
+  using Vec=decltype(cpu)::Vec;
+  auto run=[&](uint32_t word) {
+    assert(bus.write(0,4,word) && bus.write(4,4,0x4e800020));
+    bus.polls=0;
+    return cpu.run(bus.start,c.lr);
+  };
+  const Vec left{0x8001ff02,0x03040506,0x0708090a,0x0b0c0d0e};
+  const Vec right{0xf0011102,0x13141516,0x1718191a,0x1b1c1d1e};
+  cpu.storeVec(0,left);
+  cpu.storeVec(13,right);
+  c.flags=0xa5a5a5a5;
+  assert(run(0x1000684c));
+  assert(cpu.pc==c.lr && cpu.word==0x4e800020 && !cpu.error);
+  assert((cpu.loadVec(0)==Vec{0x8001f001,0xff021102,0x03041314,0x05061516}));
+  assert(cpu.loadVec(13)==right && c.flags==0xa5a5a5a5 && !c.vscr_sat);
+  puts("PASS 8241FAC4 / 1000684C: vmrghh v0,v0,v13 then blr");
+
+  // Every operand combination, including vd == va == vb, for both halves.
+  for (unsigned d=0;d<32;++d) for (unsigned a=0;a<32;++a)
+    for (unsigned b=0;b<32;++b) for (unsigned half=0;half<2;++half) {
+      cpu.storeVec(a,left);
+      cpu.storeVec(b,right);
+      Vec x=cpu.loadVec(a),y=cpu.loadVec(b);
+      uint32_t op=0x1000004c | (d<<21) | (a<<16) | (b<<11) | (half<<8);
+      assert(run(op));
+      for (unsigned i=0;i<2;++i) {
+        auto u=x[half*2+i],v=y[half*2+i];
+        assert(c.v[d][i*2]==((u&0xffff0000) | (v>>16)));
+        assert(c.v[d][i*2+1]==((u<<16) | (v&65535)));
+      }
+      if (d!=a) assert(cpu.loadVec(a)==x);
+      if (d!=b) assert(cpu.loadVec(b)==y);
+    }
+  puts("PASS 65536 high and low halfword merges with aliased registers");
+
+  auto check=[&](uint32_t op, Vec x, Vec y, Vec expect, bool sat=false, Vec z={}) {
+    cpu.storeVec(1,x);
+    cpu.storeVec(2,y);
+    cpu.storeVec(31,z); // Also use the addend as the output.
+    c.vscr_sat=0;
+    assert(run(0x13e11000 | op));
+    assert(cpu.loadVec(31)==expect && c.vscr_sat==sat);
+  };
+  Vec ones{1,1,1,1}, neg{~0u,~0u,~0u,~0u}, sign{0x80000000,0x80000000,0x80000000,0x80000000};
+  check(0x180,neg,ones,ones);
+  check(0x580,sign,sign,ones);
+  check(0x680,ones,neg,{},true);
+  check(0x780,sign,ones,sign,true);
+  check(0x340,{0x7fff8000},{0x0001ffff},{0x7fff8000},true);
+  check(0x640,{0xff000002},{0x00100003},{0xfef00000},true);
+  check(0x480,{},ones,neg);
+  check(0x482,neg,neg,neg); // vavguw needs a 33-bit sum.
+  check(0x502,{0xfefdff80},{0x0100007f},{0x00ff0000});
+  check(0x142,{0x80007fff},{0x0001ffff},{0x00017fff});
+  check(0x302,{0x80ff7f00},{0x7f0000ff},{0x80ff00ff});
+  check(0x446,ones,ones,neg);
+  assert(c.flags==0xa5a5a585);
+  check(0x746,sign,ones,{});
+  assert(c.flags==0xa5a5a525);
+  check(0x646,sign,ones,{0xffff0000,0xffff0000,0xffff0000,0xffff0000});
+  assert(c.flags==0xa5a5a505);
+  check(0x044,{0x80018001},{0x0011000f},{0x0003c000});
+  check(0x344,{0x80018001},{0x0011000f},{0xc000ffff});
+  check(0x1c4,{1,0x80000000,0,3},{0,0,0,1},{3,0,0,6});
+  check(0x2c4,{1,0x80000000,0,3},{0,0,0,1},{0,0xc0000000,0,1});
+  check(0x2c4,left,{},left);
+  check(0x208,{0x02ff03fe},{0x04000500},{0x0008000f});
+  check(0x108,{0x02ff03fe},{0x00040005},{0xfffcfff6});
+  check(0x348,{0xfffe0003},{0x00040005},{0xfffffff8});
+  check(0x048,{0xfffeffff},{0x0004ffff},{0xfffe0001});
+  constexpr unsigned vc=31<<6;
+  check(vc|0x20,{0x80000001},{0x80004000},{0x7fff0000},true);
+  check(vc|0x21,{0x80000001},{0x80004000},{0x7fff0001},false,{0xffff0000});
+  check(vc|0x22,{0xffff0001},{0xffff0003},{0x00010004},false,{1});
+  check(vc|0x24,{0xff010101},{0xff020304},{65034});
+  check(vc|0x25,{0xff010101},{0xff020304},{uint32_t(-246)});
+  check(vc|0x26,{0xffffffff},{0xffffffff},{0xfffc0003},false,{1});
+  check(vc|0x27,{0xffffffff},{0xffffffff},{0xffffffff},true);
+  check(vc|0x28,{0x80008000},{0x80008000},{0x80000000});
+  check(vc|0x29,{0x80008000},{0x80008000},{0x7fffffff},true);
+  check(0x688,{1,2,3,4},{9,10,11,12},{0,13,0,19});
+  check(0x788,{1,2,3,4},{9,10,11,12},{0,0,0,22});
+  check(0x608,neg,neg,neg,true);
+  check(0x648,{0x8000ffff},{0x80000000},{0x80000000},true);
+  check(0x708,{0xff80017f},{4},{3});
+  check(0x30e,{0xffff0000,0x8000ff00},{0x010000ff,0xffffffff},{0xfc0003e0,0,0x801fffff,0});
+  check(0x34e,{},{0xfc0003e0,0x801fffff},{0xff1f0000,0x00001f00,0xff00001f,0xff1f1f1f});
+  check(0x3ce,{},{0,0,0xfc0003e0,0x801fffff},{0xff1f0000,0x00001f00,0xff00001f,0xff1f1f1f});
+
+  auto before=cpu.loadVec(31);
+  for (unsigned reserved : {0x23,0x2d,0x7e3,0x7ed}) {
+    assert(!run(0x13e11000|reserved));
+    assert(cpu.pc==bus.start && cpu.error && cpu.loadVec(31)==before);
+  }
+  puts("PASS VMX integer lane widths, CR6, SAT, shifts, products, reductions, pixels and reserved codes");
+}
+
 int main() {
+  testIntegerVectors();
   testPackedVectors();
   Context c;
   Ram bus{c};

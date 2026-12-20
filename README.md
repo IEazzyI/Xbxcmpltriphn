@@ -1,8 +1,8 @@
-# XboxForge 0.5.4
+# XboxForge 0.5.5
 
 ## XboxForge Play • iPhone and iPad, iOS 26+
 
-0.5.4 adds interpreter support for VMX128 vertex packing, unpacking, masked rotations, byte shifts and bounds checks. The regression at PC 0x83D93CFC exercises instruction 0x1BE4FFF5 with overlapping source and destination registers. It verifies CPU semantics on synthetic data. Launching the full game on an iPhone is still unverified.
+0.5.5 adds the missing VMX integer operations, including halfword merges, saturation, shifts, comparisons, products, reductions and pixel conversion. The regression at PC 0x8241FAC4 runs 0x1000684C (`vmrghh v0,v0,v13`) with overlapping registers. The startup log now reports a short self-test combining this instruction with the VMX128 unpack instruction from 0.5.4 (0x1BE4FFF5). Both tests use synthetic data. Launching the full game on an iPhone is still unverified.
 
 The **XboxForge Play** workflow produces **XboxForge-NoJIT.ipa**. The experimental software CPU reads PowerPC instructions as data and executes them directly. It never generates executable pages. No debugger, VPN, device pairing or JIT helper is used. No game content or signing credentials are bundled.
 

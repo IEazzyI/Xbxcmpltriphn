@@ -1,4 +1,5 @@
 #include "VectorPacking.hpp"
+#include "VectorInteger.hpp"
   // Normalize VMX128 encodings to equivalent VMX operations when possible.
   bool vector(unsigned d,unsigned a,unsigned b) {
     W op=word>>26, f=word&2047, imm=a, k=word>>6&31;
@@ -103,12 +104,12 @@
             }
         }
       }
-    } else if ((f&63)>=42 && (f&63)<=47) f&=63;
-    else if ((f&63)==6) { dot=f&1024; f&=1023; }
+    } else if ((f&63)>=0x20 && (f&63)<=0x2f) {
+      // VA uses bits 6..10 for the fourth operand. Keep the reserved
+      // forms (0x23 and 0x2d) invalid regardless of the register number.
+      f&=63;
+    } else if ((f&63)==6) { dot=f&1024; f&=1023; }
     Vec A=loadVec(a),B=loadVec(b),C=loadVec(k),R{};
-    auto fp=[](W v){return std::bit_cast<float>(v);};
-    auto bits=[](float v){return std::bit_cast<W>(v);};
-    W simm=W(I(imm<<27)>>27);
     if (f==0x604) {
       std::memcpy(R.data(),&c.vscr_vec,16);
       R[3] |= c.vscr_sat;
@@ -126,27 +127,28 @@
         unsigned j = f==0x40c ? i+amount : i-amount;
         if (j<16) put(R,i,byte(A,j));
       }
-    } else if (f==0x2b || f==0x2c || f==0x20c || f==0x24c || f==0x30c || f==0x34c ||
-        f==0 || f==0x400 || f==6 || f==0x0c || f==0x10c) {
+    } else if (f==0x2b || f==0x2c) {
       for (unsigned i=0;i<16;++i) {
         W j=f==0x2b ? byte(C,i)&31 : i+shift;
-        W v=j<16?byte(A,j):byte(B,j-16);
-        if (f==0x20c) v=byte(B,imm&15);
-        if (f==0x24c) v=byte(B,(imm&7)*2+i%2);
-        if (f==0x30c) v=simm;
-        if (f==0x34c) v=simm>>((1-i%2)*8);
-        if (f==0) v=byte(A,i)+byte(B,i);
-        if (f==0x400) v=byte(A,i)-byte(B,i);
-        if (f==6) v=byte(A,i)==byte(B,i)?255:0;
-        if (f==0x0c || f==0x10c) v=byte(i%2?B:A,i/2+(f==0x0c?0:8));
-        put(R,i,v);
+        put(R,i,j<16 ? byte(A,j) : byte(B,j-16));
       }
     } else if (f==0x803 || f==0x804) {
       float dotProduct=0;
       for (unsigned i=0;i<(f==0x803?3u:4u);++i)
-        dotProduct=std::fma(fp(A[i]),fp(B[i]),dotProduct);
-      R.fill(bits(dotProduct));
-    } else for (unsigned i=0;i<4;++i) {
+        dotProduct=std::fma(std::bit_cast<float>(A[i]),std::bit_cast<float>(B[i]),dotProduct);
+      R.fill(std::bit_cast<W>(dotProduct));
+    } else if (!integerVector(f,A,B,C,imm,R) && !vectorWords(f,A,B,C,imm,R)) {
+      return fail("Неподдерживаемая команда VMX");
+    }
+    if (dot) field(6,(R[0]&R[1]&R[2]&R[3])==~0u ? 8 : (R[0]|R[1]|R[2]|R[3])==0 ? 2 : 0);
+    storeVec(d,R);
+    return true;
+  }
+
+  bool vectorWords(W f, const Vec& A, const Vec& B, const Vec& C, unsigned imm, Vec& R) {
+    auto fp=[](W v){return std::bit_cast<float>(v);};
+    auto bits=[](float v){return std::bit_cast<W>(v);};
+    for (unsigned i=0;i<4;++i) {
       W u=A[i],v=B[i],w=C[i];
       float X=fp(u),Y=fp(v),Z=fp(w);
       W& r=R[i];
@@ -154,24 +156,11 @@
         case 0x2a: r=(u&~w)|(v&w); break;
         case 0x2e: r=bits(std::fma(X,Z,Y)); break;
         case 0x2f: r=bits(std::fma(-X,Z,Y)); break;
-        case 0x80: r=u+v; break;
-        case 0x480: r=u-v; break;
-        case 0x84: r=std::rotl(u,int(v&31)); break;
-        case 0x184: r=u<<(v&31); break;
-        case 0x284: r=u>>(v&31); break;
-        case 0x384: r=W(I(u)>>(v&31)); break;
-        case 0x8c: r=(i&1?B:A)[i/2]; break;
-        case 0x18c: r=(i&1?B:A)[i/2+2]; break;
-        case 0x28c: r=B[imm&3]; break;
-        case 0x38c: r=simm; break;
         case 0x404: r=u&v; break;
         case 0x444: r=u&~v; break;
         case 0x484: r=u|v; break;
         case 0x4c4: r=u^v; break;
         case 0x504: r=~(u|v); break;
-        case 0x86: r=u==v?~0u:0; break;
-        case 0x286: r=u>v?~0u:0; break;
-        case 0x386: r=I(u)>I(v)?~0u:0; break;
         case 0xc6: r=X==Y?~0u:0; break;
         case 0x1c6: r=X>=Y?~0u:0; break;
         case 0x2c6: r=X>Y?~0u:0; break;
@@ -204,10 +193,8 @@
         case 0x801: r=bits(std::fma(X,Y,Z)); break;
         case 0x802: r=bits(std::fma(-X,Y,Z)); break;
         case 0x805: r=B[(imm>>(6-2*i))&3]; break;
-        default: return fail("Неподдерживаемая команда VMX");
+        default: return false;
       }
     }
-    if (dot) field(6,(R[0]&R[1]&R[2]&R[3])==~0u ? 8 : (R[0]|R[1]|R[2]|R[3])==0 ? 2 : 0);
-    storeVec(d,R);
     return true;
   }
