@@ -11,8 +11,9 @@ xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" build/play-iphonesimulator/Payload/XboxForgePlay.app
 xcrun simctl launch --stdout="$PWD/build/launch-stdout.txt" --stderr="$PWD/build/launch-stderr.txt" "$device" "$id" --test-library
 dir=$(xcrun simctl get_app_container "$device" "$id" data)
-for i in {1..60}; do
+for i in {1..120}; do
     if [[ -f "$dir/Documents/play.txt" ]]; then break; fi
+    if grep -qE 'Fatal error|Precondition failed|Assertion failed' build/launch-stderr.txt; then break; fi
     sleep 1
 done
 cat "$dir/Documents/picker-steps.txt" || true

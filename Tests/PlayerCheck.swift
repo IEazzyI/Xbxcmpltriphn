@@ -27,11 +27,13 @@ import UniformTypeIdentifiers
         trace("opening " + mode.rawValue + " " + (file?.lastPathComponent ?? "cancel"))
         library.choose(mode)
         guard let picker = library.browser.current else { trace("no picker"); fatalError("no picker") }
-        for _ in 0..<200 {
-            if picker.viewIfLoaded?.window != nil && !picker.isBeingPresented { break }
+        for _ in 0..<400 {
+            if picker.viewIfLoaded?.window != nil && !picker.isBeingPresented &&
+               picker.presentationController?.delegate === library.browser { break }
             try? await Task.sleep(nanoseconds:50_000_000)
         }
-        precondition(picker.viewIfLoaded?.window != nil && !picker.allowsMultipleSelection)
+        precondition(picker.viewIfLoaded?.window != nil && !picker.allowsMultipleSelection, "Files failed to appear")
+        precondition(picker.presentationController?.delegate === library.browser, "Presentation incomplete")
         trace("visible " + mode.rawValue)
         func dismiss() async {
             let presentation = picker.presentationController

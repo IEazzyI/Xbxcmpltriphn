@@ -10,7 +10,7 @@ permissions:
 jobs:
   files:
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,8 +26,8 @@ jobs:
           devices=json.load(sys.stdin)["devices"]
           print(next(d["udid"] for k in sorted(devices,reverse=True) if "iOS-" in k and int(k.split("iOS-")[1].split("-")[0])>=26 for d in devices[k] if d["name"].startswith("iPhone")))')
           echo "DEVICE=$DEVICE" >> "$GITHUB_ENV"
-          xcrun simctl boot "$DEVICE"
           bash Play/build.sh iphonesimulator
+          xcrun simctl boot "$DEVICE"
       - name: Pick external ISO and folder through Files
         run: |
           set -euo pipefail
@@ -36,8 +36,13 @@ jobs:
           xcrun simctl install "$DEVICE" build/play-iphonesimulator/Payload/XboxForgePlay.app
           cd PickerTests
           xcodegen generate
-          xcodebuild -project PickerCheck.xcodeproj -scheme CheckPicker -destination "platform=iOS Simulator,id=$DEVICE" \
-            -parallel-testing-enabled NO -quiet test
+          if ! xcodebuild -project PickerCheck.xcodeproj -scheme CheckPicker -destination "platform=iOS Simulator,id=$DEVICE" \
+            -resultBundlePath Picker.xcresult -parallel-testing-enabled NO test >ui.log 2>&1; then
+            tail -200 ui.log | cut -c1-650
+            xcrun xcresulttool get test-results summary --path Picker.xcresult || true
+            exit 1
+          fi
+          grep -E 'Picker (tapped|PASS)|TEST SUCCEEDED' ui.log || true
           DATA=$(xcrun simctl get_app_container "$DEVICE" com.xboxforge.play data)
           GAMES="$DATA/Documents/Xbox 360/games"
           test -f "$GAMES/DirectDisc.iso"

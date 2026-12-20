@@ -71,10 +71,12 @@ struct XboxBrowserAnchor: UIViewRepresentable {
         picker.shouldShowFileExtensions = true
         current = picker
         completion = complete
-        picker.presentationController?.delegate = self
-        presenter.present(picker, animated:true)
-        picker.presentationController?.delegate = self
-        if picker.presentingViewController == nil { finish(picker,.unavailable) }
+        // DocumentManager connects to Files asynchronously. UIKit can still
+        // report a nil presentingViewController when present() returns.
+        presenter.present(picker, animated:true) { [weak self, weak picker] in
+            guard let self, let picker, self.current === picker else { return }
+            picker.presentationController?.delegate = self
+        }
     }
 
     private func finish(_ picker: UIDocumentPickerViewController, _ result: Answer) {
