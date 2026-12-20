@@ -1,5 +1,7 @@
 #include "xenia/base/clock.h"
 #include "xenia/cpu/backend/PowerPC.hpp"
+#include "xenia/cpu/backend/GuestTrace.hpp"
+#include "xenia/cpu/export_resolver.h"
 #include "xenia/cpu/mmio_handler.h"
 #include "xenia/cpu/ppc/ppc_context.h"
 #include "xenia/cpu/processor.h"
@@ -7,7 +9,7 @@
 #include "xenia/memory.h"
 #include "xenia/cpu/backend/GuestMemory.hpp"
 
-// Log only the first instruction, kernel return, and fault of each session.
+// Report only the first occurrence of each milestone in a session.
 // The Objective-C host registers a function from our own signed framework.
 using ForgeReporter = void (*)(unsigned,unsigned,unsigned,const char*);
 static std::atomic<ForgeReporter> forge_reporter{nullptr};
@@ -29,6 +31,7 @@ struct GuestBus : forge::GuestMemory<xe::Memory> {
   ThreadState* thread;
   uint8_t* page = nullptr;
   uint32_t tag = 0;
+  forge::GuestTrace trace{};
 
   bool fetch(uint32_t addr, uint32_t& word) {
     if (addr-0x80000000u < 0x40000u) {
@@ -36,6 +39,7 @@ struct GuestBus : forge::GuestMemory<xe::Memory> {
       return true;
     }
     if (!page || (addr & ~4095u) != tag) {
+      page = nullptr;
       tag = addr & ~4095u;
       if (!allows(memory->QueryRangeAccess(tag,4096),false)) return false;
       page = memory->TranslateVirtual(tag);
@@ -47,6 +51,21 @@ struct GuestBus : forge::GuestMemory<xe::Memory> {
   void executed(uint32_t pc, uint32_t word) {
     ForgeEvent(1,pc,word,"выполнена первая инструкция");
   }
+  uint32_t resumeDataFault(uint32_t pc,uint32_t word,bool exhausted) {
+    if (!fault.accessViolation) return 0;
+    // Guest exception filters can call back into the interpreter, change
+    // mappings and replace the register state. Never reuse the old page.
+    page=nullptr;
+    trace.source=UINT32_MAX;
+    auto hook=thread->processor()->data_fault_hook();
+    auto next=fault.dispatch(thread->context(),hook,pc,exhausted);
+    if (next) {
+      char message[128];
+      std::snprintf(message,sizeof(message),"обработчик игры вернул адрес %08X",next);
+      ForgeEvent(8,pc,word,message);
+    }
+    return next;
+  }
   bool system(uint32_t pc) {
     if (pc-0x80000000u < 0x40000u) {
       page=nullptr;
@@ -55,11 +74,22 @@ struct GuestBus : forge::GuestMemory<xe::Memory> {
     }
     Function* target = thread->processor()->LookupFunction(pc);
     if (!target || target->behavior() != Function::Behavior::kExtern) return false;
-    auto handler = static_cast<GuestFunction*>(target)->extern_handler();
+    auto* function=static_cast<GuestFunction*>(target);
+    auto handler = function->extern_handler();
     if (!handler) return false;
     page = nullptr;
     auto ctx = thread->context();
-    handler(ctx, ctx->kernel_state);
+    auto entry=function->export_data();
+    auto lr=uint32_t(ctx->lr), input=uint32_t(ctx->r[3]);
+    // Standard kernel trampolines take only PPCContext. SetupExtern also
+    // supports custom two-argument handlers with no registered export.
+    if (entry && entry->get_type()==Export::Type::kFunction && entry->function_data.trampoline) {
+      entry->function_data.trampoline(ctx);
+      trace.returned(pc,lr,input,uint32_t(ctx->r[3]),entry->name);
+    } else {
+      handler(ctx, ctx->kernel_state);
+      trace.returned(pc,lr,input,uint32_t(ctx->r[3]),nullptr);
+    }
     ForgeEvent(2,pc,0x44000042,"возврат из системного вызова Xbox 360");
     return true;
   }
@@ -83,9 +113,12 @@ class InterpretedFunction final : public GuestFunction {
     GuestBus bus{{thread->memory()},thread};
     forge::PowerPC<ppc::PPCContext, GuestBus> cpu{*thread->context(), bus};
     if (cpu.run(address(), return_address)) return true;
-    char report[384];
-    ForgeEvent(4,cpu.pc,cpu.word,
-               bus.fault.describe(report,*thread->context(),cpu.word,cpu.error));
+    char summary[384];
+    auto& ctx=*thread->context();
+    std::string report=bus.fault.describe(summary,ctx,cpu.word,cpu.error);
+    report+="\n\n";
+    report+=bus.trace.report(ctx);
+    ForgeEvent(4,cpu.pc,cpu.word,report.c_str());
     return false;
   }
 };

@@ -1,6 +1,10 @@
-# XboxForge 0.5.6
+# XboxForge 0.5.7
 
 ## XboxForge Play • iPhone and iPad, iOS 26+
+
+0.5.7 delivers guest data access violations to the Xbox kernel's exception dispatcher. A game handler can repair a pointer or mapping and retry the instruction, or resume at another address. The interpreter stops on an unhandled fault, an invalid continuation or a failed retry. The zero page remains protected. The regression uses the reported PC 8384C6D0, LR 83479920 and zero r10 and r11 with synthetic caller instructions and test handlers. Whether the game handles this fault on device is still unknown.
+
+Tap **Скопировать отчёт** for the complete error, including up to 32 executed instructions and recent calls from the failing interpreter invocation. The launcher also keeps it in **Журнал запуска** for the current session. The history contains guest addresses, instructions, selected register values and kernel export names. This release also corrects wrapping PowerPC word masks and calls kernel export trampolines with their registered signature.
 
 0.5.6 resolves physical RAM aliases for interpreter data accesses. When a physical window has no local allocation, the backing pages and an owning virtual view must both permit the transfer. Explicit protection, reservations and MMIO remain distinct. The regression at PC 0x8384C6D0 uses 0x7D2A592E (`stwx r9,r10,r11`) on a synthetic memory map. The actual game registers were unavailable. The startup check tests indexed stores in local memory. The error alert now includes the guest address, transfer width, failure reason and link register. Tap **Скопировать ошибку** to copy it.
 

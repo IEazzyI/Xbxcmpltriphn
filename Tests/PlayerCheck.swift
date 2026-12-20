@@ -26,6 +26,14 @@ import UIKit
     trace("VMX merge and VMX128 unpack passed")
     precondition(library.log.contains("STWX • тест записи пройден"))
     trace("STWX and big-endian readback passed")
+    let summary = "PowerPC • Запись 4 Б • 00000000\nИгра не обработала исключение\nPC 8384C6D0 • 7D2A592E"
+    let report = summary + "\n\n" + String(repeating:"8384C6CC 39600000 00000055 00000000 00000000\n",count:32)
+    precondition(GameLibrary.summary(report)==summary && GameLibrary.summary(summary)==summary)
+    engine.event?("log",report)
+    engine.event?("error",report)
+    precondition(library.error==report && library.log.last==report && library.log.filter { $0==report }.count==1)
+    library.error=nil
+    trace("Full fault report retained for copy and log, compact alert")
     let info = Bundle.main.infoDictionary!
     precondition(info["UIFileSharingEnabled"] as? Bool == true)
     precondition(info["LSSupportsOpeningDocumentsInPlace"] as? Bool == true)

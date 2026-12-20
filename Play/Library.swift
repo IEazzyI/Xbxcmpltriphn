@@ -111,9 +111,13 @@ private func checkIndexedStore() -> Bool {
     var busy: Bool { scanning || sheet || running }
     var disabled: Bool { !ready || busy }
     var canStop: Bool { running && engine?.active == true }
+    static func summary(_ message: String) -> String {
+        guard message.hasPrefix("PowerPC •"), let divider = message.range(of:"\n\n") else { return message }
+        return String(message[..<divider.lowerBound])
+    }
 
     private func record(_ line: String) {
-        log.append(String(line.prefix(600)))
+        log.append(String(line.prefix(line.hasPrefix("PowerPC •") ? 4096 : 600)))
         if log.count > 80 { log.removeFirst(log.count-80) }
     }
     func connect(_ core: XFEngine) {
@@ -168,7 +172,7 @@ private func checkIndexedStore() -> Bool {
             // Keep only interpreter milestones and errors. No paths or controller traces.
             if value.hasPrefix("PowerPC •") {
                 if log.last != value { record(value) }
-                if running { checkpoint(value) }
+                if running { checkpoint(Self.summary(value)) }
             }
             if value == "xbox360: the game was not started" {
                 record("Игра не запустилась")
@@ -299,6 +303,8 @@ struct PlayHome: View {
                             List {
                                 let text = library.log.joined(separator:"\n")
                                 Text(text).font(.system(.footnote,design:.monospaced)).textSelection(.enabled)
+                                    .fixedSize(horizontal:false,vertical:true)
+                                Button("Скопировать журнал") { UIPasteboard.general.string = text }
                                 ShareLink("Поделиться",item:text)
                             }.navigationTitle("Журнал")
                         }
@@ -324,13 +330,13 @@ struct PlayHome: View {
         }
         .alert("XboxForge Play",isPresented:Binding(get:{ library.error != nil },set:{ if !$0 { library.error = nil } })) {
             if let message = library.error, message.hasPrefix("PowerPC •") {
-                Button("Скопировать ошибку") {
+                Button("Скопировать отчёт") {
                     UIPasteboard.general.string = message
                     library.error = nil
                 }
             }
             Button("Закрыть",role:.cancel) { library.error = nil }
-        } message: { Text(library.error ?? "") }
+        } message: { Text(GameLibrary.summary(library.error ?? "")) }
         #if targetEnvironment(simulator)
         .task {
             if CommandLine.arguments.contains("--test-library") {

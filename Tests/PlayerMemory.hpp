@@ -36,7 +36,7 @@ struct Physical : Heap {
 
 struct Mapping {
   Physical a{0xa0000000,0}, c{0xc0000000,0}, e{0xe0000000,4096}, gpu{0x7f000000,0};
-  Heap parent{0,0}, local{0x82000000,0};
+  Heap parent{0,0}, local{0x82000000,0}, low{0,0};
   alignas(8) uint8_t bytes[8192]{};
   uint32_t last=0, reg=0;
   struct Device {
@@ -45,13 +45,16 @@ struct Mapping {
     uint32_t (*read)(void*,void*,uint32_t)=[](void*,void* p,uint32_t){return *static_cast<uint32_t*>(p);};
     void (*write)(void*,void*,uint32_t,uint32_t)=[](void*,void* p,uint32_t,uint32_t v){*static_cast<uint32_t*>(p)=v;};
   } device{0x7fc80000u,0xffff0000u,&reg};
-  Mapping() { local.kind=Kind::kGuestVirtual; }
+  Mapping() {
+    local.kind=low.kind=Kind::kGuestVirtual;
+    low.pages[0]=low.pages[1]=guard;
+  }
   Device* LookupVirtualMappedRange(uint32_t addr) {
     return (addr&device.mask)==device.address ? &device : nullptr;
   }
   Heap* GetPhysicalHeap() { return &parent; }
   Heap* LookupHeap(uint32_t addr) {
-    Heap* heaps[]={&a,&c,&e,&gpu,&local};
+    Heap* heaps[]={&a,&c,&e,&gpu,&local,&low};
     for (auto* h:heaps) if (addr-h->base<h->heap_size()) return h;
     return nullptr;
   }

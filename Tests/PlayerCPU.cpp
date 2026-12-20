@@ -59,6 +59,7 @@ struct InstructionBus : Ram {
 };
 
 #include "PlayerMemory.hpp"
+#include "PlayerFaults.hpp"
 
 static void testPackedVectors() {
   Context c;
@@ -258,6 +259,7 @@ static void testIntegerVectors() {
 
 int main() {
   memory_test::test();
+  memory_test::testFaults();
   testIntegerVectors();
   testPackedVectors();
   Context c;
@@ -270,6 +272,17 @@ int main() {
     bus.polls=0;
     return cpu.run(0x100,c.lr);
   };
+  // Wrapping word masks select bits from both copies of the word.
+  for (unsigned op : {20u,21u,23u}) {
+    c.r[7]=32;
+    c.r[9]=0x1234567892345678ull;
+    c.r[10]=~uint64_t(0);
+    unsigned ins=(op<<26)|(9<<21)|(10<<16)|((op==23?7:0)<<11)|(24<<6)|(7<<1)|1;
+    assert(run({ins,0x4e800020}));
+    assert(c.r[10]==(op==20?0x9234567892ffff78ull:0x9234567892000078ull));
+    assert(c.cr()>>28==8);
+  }
+  puts("PASS wrapping rlwimi / rlwinm / rlwnm and CR0");
   // sum from 5 down to 1, compare and return
   assert(run({0x38600000,0x38800005,0x7c632214,0x3484ffff,0x4082fff8,0x4e800020}));
   assert(c.r[3]==15 && c.r[4]==0 && (c.cr()>>28)==2);

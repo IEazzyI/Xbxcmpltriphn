@@ -26,6 +26,9 @@ static BOOL active;
         "Запись 4 Б • A0001034\nСтраница только для чтения\nr10 A0001000 + r11 00000034\nLR 82000040");
     NSCAssert([store containsString:@"Запись 4 Б • A0001034"] &&
               [store hasSuffix:@"PC 8384C6D0 • 7D2A592E"], @"Missing guest memory diagnostic");
+    NSString *trace = ForgeCPUMessage(0x8384c6d0,0x7d2a592e,
+        "Запись 4 Б • 00000000\nИгра не обработала исключение\n\nCR 12345678");
+    NSCAssert([trace hasSuffix:@"PC 8384C6D0 • 7D2A592E\n\nCR 12345678"],@"Missing trace separator");
     observer=host;
 }
 + (BOOL)needsJIT { return NO; }

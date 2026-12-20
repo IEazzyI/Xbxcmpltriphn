@@ -13,6 +13,30 @@ struct DataFault {
   unsigned width=0;
   bool store=false;
   const char* detail=nullptr;
+  bool accessViolation=false;
+  const char* delivery=nullptr;
+
+  // The Xenia data fault hook runs a title's frame handlers, including any
+  // register changes made via CONTEXT. Zero means nobody continued the fault.
+  template<class Context,class Hook>
+  uint32_t dispatch(Context* context,Hook hook,uint32_t pc,bool exhausted) {
+    if (!accessViolation) return 0;
+    if (exhausted) {
+      delivery="Повторный сбой после обработки";
+      return 0;
+    }
+    if (!hook) {
+      delivery="Обработчик ядра недоступен";
+      return 0;
+    }
+    uint32_t next=hook(context,pc,store,address);
+    if (!next || (next&3)) {
+      delivery=next ? "Неверный адрес продолжения" : "Игра не обработала исключение";
+      return 0;
+    }
+    *this={};
+    return next;
+  }
 
   template<class Context>
   const char* describe(char (&out)[384], const Context& c, uint32_t instruction,
@@ -28,8 +52,9 @@ struct DataFault {
         std::snprintf(operands,sizeof(operands),"\nr%u %08X",b,uint32_t(c.r[b]));
       }
     }
-    std::snprintf(out,sizeof(out),"%s %u Б • %08X\n%s%s\nLR %08X",
-                  store?"Запись":"Чтение",width,address,detail,operands,uint32_t(c.lr));
+    std::snprintf(out,sizeof(out),"%s %u Б • %08X\n%s%s\nLR %08X%s%s",
+                  store?"Запись":"Чтение",width,address,detail,operands,uint32_t(c.lr),
+                  delivery?"\n":"",delivery?delivery:"");
     return out;
   }
 };
@@ -48,8 +73,8 @@ struct GuestMemory {
     return p==Page::kReadWrite || (!store && p==Page::kReadOnly);
   }
 
-  bool reject(uint32_t addr,unsigned n,bool store,const char* why) {
-    fault={addr,n,store,why};
+  bool reject(uint32_t addr,unsigned n,bool store,const char* why,bool violation=false) {
+    fault={addr,n,store,why,violation};
     return false;
   }
 
@@ -128,15 +153,15 @@ struct GuestMemory {
     unsigned left=4096-(addr&4095);
     if (left<n) {
       if (memory->LookupHeap(addr)!=memory->LookupHeap(addr+n-1))
-        return reject(addr,n,store,"Граница областей памяти");
+        return reject(addr,n,store,"Граница областей памяти",true);
       span.count=left;
       page=memory->QueryRangeAccess(addr,left);
     }
     span.first=resolve(addr,span.count,store,page,why);
-    if (!span.first) return reject(addr,n,store,why);
+    if (!span.first) return reject(addr,n,store,why,true);
     if (left<n) {
       span.second=resolve(addr+left,n-left,store,memory->QueryRangeAccess(addr+left,n-left),why);
-      if (!span.second) return reject(addr,n,store,why);
+      if (!span.second) return reject(addr,n,store,why,true);
     }
     return true;
   }

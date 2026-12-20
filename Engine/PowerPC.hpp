@@ -66,7 +66,9 @@ struct PowerPC {
     return v;
   }
   bool read(W addr, unsigned size, U& v) {
-    return bus.read(addr,size,v) || fail("Ошибка чтения памяти");
+    if (!bus.read(addr,size,v)) return fail("Ошибка чтения памяти");
+    if constexpr (requires { bus.trace.loaded(addr); }) bus.trace.loaded(addr);
+    return true;
   }
   bool write(W addr, unsigned size, U v) {
     if (reservation && ((reserved^addr) >> 7)==0) reservation=0;
@@ -102,12 +104,32 @@ struct PowerPC {
   bool run(W start, W stop) {
     error=nullptr;
     W count=0;
+    bool retrying=false;
+    unsigned redirects=0;
     for (pc=start; pc!=stop;) {
       word=0;
       if (!(count++ & 1023) && !bus.poll(pc)) return fail("Выполнение остановлено");
       if ((pc&3) || !bus.fetch(pc,word)) return fail("Адрес команды недоступен");
       W next=pc+4;
-      if (!step(next)) return false;
+      if (!step(next)) {
+        if constexpr (requires { bus.resumeDataFault(pc,word,retrying); }) {
+          // A handler may remap data and request a retry, or install a
+          // different PC and register state. Never guess the return address.
+          reservation=0;
+          W resume=bus.resumeDataFault(pc,word,retrying || redirects>=8);
+          if (!resume || (resume&3)) return false;
+          retrying=resume==pc;
+          ++redirects;
+          pc=resume;
+          error=nullptr;
+          continue;
+        }
+        return false;
+      }
+      if constexpr (requires { bus.trace.executed(pc,word,next,c); })
+        bus.trace.executed(pc,word,next,c);
+      retrying=false;
+      redirects=0;
       if constexpr (requires { bus.executed(pc,word); }) {
         if (count==1) bus.executed(pc,word);
       }
@@ -166,9 +188,12 @@ struct PowerPC {
         break;
       }
       case 20: case 21: case 23: {
-        W m=W(mask(32+(word>>6&31),32+(word>>1&31)));
-        v=std::rotl(W(D),int(op==23 ? B&31 : b))&m;
-        if (op==20) v|=A&~U(m);
+        // The rotated word is duplicated across both halves. A wrapping
+        // mask includes the upper half, which can affect CR0 and branches.
+        U m=mask(32+(word>>6&31),32+(word>>1&31));
+        U rotated=std::rotl(W(D),int(op==23 ? B&31 : b));
+        v=((rotated<<32)|rotated)&m;
+        if (op==20) v|=A&~m;
         c.r[a]=v;
         if (rc) record(v);
         break;
@@ -193,10 +218,18 @@ struct PowerPC {
         break;
       }
       case 31: return extended(d,a,b,x);
-      case 46: case 47: {
+      case 46: {
+        // The exception handler must see the registers before a failed load.
+        U words[32];
+        W addr=W(base+si);
+        for (unsigned n=d;n<32;++n,addr+=4) if (!read(addr,4,words[n])) return false;
+        for (unsigned n=d;n<32;++n) c.r[n]=words[n];
+        break;
+      }
+      case 47: {
         W addr=W(base+si);
         for (unsigned n=d;n<32;++n,addr+=4) {
-          if (op==46 ? !read(addr,4,c.r[n]) : !write(addr,4,c.r[n])) return false;
+          if (!write(addr,4,c.r[n])) return false;
         }
         break;
       }
@@ -297,14 +330,15 @@ struct PowerPC {
         bool immediate=x==597 || x==725;
         unsigned n=immediate ? (b?b:32) : (c.xer()&127);
         if (immediate) addr=W(a?A:0);
+        W words[32]{};
         for (unsigned i=0;i<n;++i) {
-          auto& reg=c.r[(d+i/4)&31];
           unsigned s=24-8*(i%4);
           if (x<640) {
             if (!read(addr+i,1,v)) return false;
-            reg=((i%4)?reg:0)|(v<<s);
-          } else if (!write(addr+i,1,reg>>s)) return false;
+            words[i/4]|=W(v)<<s;
+          } else if (!write(addr+i,1,c.r[(d+i/4)&31]>>s)) return false;
         }
+        if (x<640) for (unsigned i=0;i<(n+3)/4;++i) c.r[(d+i)&31]=words[i];
         return true;
       }
       case 6: case 7: case 38: case 39: case 71: case 103: case 135: case 167:
