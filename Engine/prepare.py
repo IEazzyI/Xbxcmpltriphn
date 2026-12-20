@@ -133,6 +133,7 @@ assert not re.search(r"X360DeviceSetup |X360JITIsUsable|IOSJitMemory::|requestAu
 # Build a separate copy of the host adapter, leaving the vendor checkout intact.
 glue = source.parent/"XenithXbox360.mm"
 shutil.copyfile(vendor/glue.name, glue)
+shutil.copyfile(engine/"CPUReport.h", glue.parent/"CPUReport.h")
 edit(glue,
      (('extern "C" BOOL X360JITIsUsable(void);', "\n"), ""),
      ("    [X360DeviceSetup registerPairing];", ""),
@@ -140,20 +141,21 @@ edit(glue,
      ('Status(X360JITIsUsable() ? @"Starting…" : @"Turning on JIT…");', 'Status(@"Starting…");'),
      ('  [g_host emulatorGameStarts:g_game];',
       '  ForgeBeginCPU(ForgeReportCPU);\n  [g_host emulatorGameStarts:g_game];'),
-     ('#include <cstdio>', '#include <cstdio>\n'
+     ('#include <cstdio>', '#include <cstdio>\n#include "CPUReport.h"\n'
       'extern "C" void ForgeBeginCPU(void (*)(unsigned,unsigned,unsigned,const char*));\n'
       'static void ForgeReportCPU(unsigned,unsigned,unsigned,const char*);'),
      ('@implementation XenithXbox360\n', r'''
 static void ForgeReportCPU(unsigned kind, unsigned pc, unsigned word, const char* reason) {
-  NSString* message = [[NSString alloc] initWithFormat:@"PowerPC • %s • PC %08X • %08X", reason, pc, word];
-  dispatch_async(dispatch_get_main_queue(), ^{
-    [g_host emulatorLog:message];
-    if (kind==4 && g_game) {
-      [g_host emulatorGame:g_game needsAttention:message];
-      [XenithXbox360 quit];
-    }
-    [message release];
-  });
+  @autoreleasepool {
+    NSString* message = ForgeCPUMessage(pc,word,reason);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [g_host emulatorLog:message];
+      if (kind==4 && g_game) {
+        [g_host emulatorGame:g_game needsAttention:message];
+        [XenithXbox360 quit];
+      }
+    });
+  }
 }
 
 @implementation XenithXbox360

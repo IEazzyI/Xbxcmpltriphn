@@ -9,6 +9,8 @@ struct LocalContext {
   uint8_t xer_ca=0, xer_ov=0, xer_so=0, count=0;
   double f[32]{};
   uint32_t v[128][4]{};
+  uint32_t vscr_vec[4]{};
+  uint8_t vscr_sat=0;
   uint32_t cr() const { return flags; }
   void set_cr(uint32_t value) { flags=value; }
   uint32_t xer() const {

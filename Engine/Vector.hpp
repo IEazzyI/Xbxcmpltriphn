@@ -1,3 +1,4 @@
+#include "VectorPacking.hpp"
   // Normalize VMX128 encodings to equivalent VMX operations when possible.
   bool vector(unsigned d,unsigned a,unsigned b) {
     W op=word>>26, f=word&2047, imm=a, k=word>>6&31;
@@ -33,9 +34,36 @@
           case 45: f=0x484; break;
           case 49: f=0x4c4; break;
           case 53: f=0x2a; break;
+          case 57: f=0x40c; break;
+          case 61: f=0x44c; break;
+          case 32: case 36: case 40: case 44:
+          case 48: case 52: case 56: case 60: {
+            static constexpr W narrow[]={0x18e,0x10e,0x1ce,0x14e,0x00e,0x08e,0x04e,0x0ce};
+            f=narrow[(key-32)/4];
+            break;
+          }
           default: return fail("Неподдерживаемая команда VMX128");
         }
       } else {
+        // VX128_3 has a seven-bit operation, VX128_4 uses two of
+        // those bits for rotation. Decode both before the broader forms.
+        if ((f&0x7f0)==0x7f0) {
+          Vec out{};
+          if (!unpackD3D(loadVec(b),imm>>2,out)) return fail("Неизвестный формат vupkd3d128");
+          storeVec(d,out);
+          return true;
+        }
+        if ((f&0x730)==0x610 || (f&0x730)==0x710) {
+          Vec src=loadVec(b),out=loadVec(d);
+          unsigned rotate=(f>>6)&3;
+          if (f&0x100) {
+            for (unsigned i=0;i<4;++i) if (imm&(8u>>i)) out[i]=src[(i+rotate)&3];
+          } else if (!packD3D(src,imm,rotate,out)) {
+            return fail("Неизвестный формат или маска vpkd3d128");
+          }
+          storeVec(d,out);
+          return true;
+        }
         W t=f>>4;
         if ((t&99)==33) { f=0x805; imm|=(t&28)<<3; }
         else if (!(t&1) && (t&57)<=32) {
@@ -57,6 +85,8 @@
           case 111: f=0x1ca; break;
           case 115: f=0x28c; break;
           case 119: f=0x38c; break;
+          case 122: f=0x24e; break;
+          case 126: f=0x2ce; break;
           default:
             switch (key) {
               case 5: f=0x84; break;
@@ -67,6 +97,8 @@
               case 44: f=0x44a; break;
               case 48: f=0x8c; break;
               case 52: f=0x18c; break;
+              case 56: f=0x20e; break;
+              case 60: f=0x28e; break;
               default: return fail("Неподдерживаемая команда VMX128");
             }
         }
@@ -77,7 +109,24 @@
     auto fp=[](W v){return std::bit_cast<float>(v);};
     auto bits=[](float v){return std::bit_cast<W>(v);};
     W simm=W(I(imm<<27)>>27);
-    if (f==0x2b || f==0x2c || f==0x20c || f==0x24c || f==0x30c || f==0x34c ||
+    if (f==0x604) {
+      std::memcpy(R.data(),&c.vscr_vec,16);
+      R[3] |= c.vscr_sat;
+    } else if (f==0x644) {
+      std::memcpy(&c.vscr_vec,B.data(),16);
+      c.vscr_sat=B[3]&1;
+      return true;
+    } else if ((f&~0x1c0u)==0xe) {
+      R=packInteger(A,B,f);
+    } else if ((f&~0xc0u)==0x20e) {
+      R=unpackInteger(B,f);
+    } else if (f==0x40c || f==0x44c) {
+      unsigned amount=(B[3]>>3)&15;
+      for (unsigned i=0;i<16;++i) {
+        unsigned j = f==0x40c ? i+amount : i-amount;
+        if (j<16) put(R,i,byte(A,j));
+      }
+    } else if (f==0x2b || f==0x2c || f==0x20c || f==0x24c || f==0x30c || f==0x34c ||
         f==0 || f==0x400 || f==6 || f==0x0c || f==0x10c) {
       for (unsigned i=0;i<16;++i) {
         W j=f==0x2b ? byte(C,i)&31 : i+shift;
@@ -126,6 +175,10 @@
         case 0xc6: r=X==Y?~0u:0; break;
         case 0x1c6: r=X>=Y?~0u:0; break;
         case 0x2c6: r=X>Y?~0u:0; break;
+        case 0x3c6:
+          r=std::isunordered(X,Y) ? 0xc0000000u :
+              ((X>Y ? 0x80000000u : 0u) | (X< -Y ? 0x40000000u : 0u));
+          break;
         case 0xa: r=bits(X+Y); break;
         case 0x4a: r=bits(X-Y); break;
         case 0x10a: r=bits(1.f/Y); break;
@@ -141,6 +194,7 @@
         case 0x38a: case 0x3ca: {
           double y=std::ldexp(double(Y),int(imm));
           S low=f==0x38a?0:INT32_MIN, high=f==0x38a?S(UINT32_MAX):INT32_MAX;
+          if (y>high || (low==0 ? y<=-1.0 : y<low)) c.vscr_sat=1;
           r=std::isnan(y)?0:W(y<low?low:y>high?high:S(y));
           break;
         }

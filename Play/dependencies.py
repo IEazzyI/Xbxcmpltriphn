@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 REV = "c6332207adb7951a66606db4ed76d0fd3adc2ca2"
-RELEASE = "0.5.3"
+RELEASE = "0.5.4"
 HEADER_HASH = "7ba93a0c818ef485a7609a1b99f4423c3ccbaec220769ee8f8763fc34620f648"
 PLAYER = "com.xboxforge.play"
 CORE = "Frameworks/XenithXbox360.framework"
@@ -59,7 +59,7 @@ def write_info(app, simulator=False):
         NSBluetoothAlwaysUsageDescription="Подключение игровых контроллеров.",
         NSPhotoLibraryAddUsageDescription="Сохранение снимков экрана игры.",
         UISupportedExternalAccessoryProtocols=["com.xiaoji.M2boot"],
-        CFBundleVersion="8", CFBundleShortVersionString=RELEASE, ForgeCPU="Interpreter",
+        CFBundleVersion="9", CFBundleShortVersionString=RELEASE, ForgeCPU="Interpreter",
         ForgeRuntimeVersion=RELEASE, ForgeRuntimeSource=(
             f"https://github.com/ibuhs/Xenith/tree/{REV}/emulators/xbox360"))
     (app/"Info.plist").write_bytes(plistlib.dumps(info))

@@ -9,6 +9,8 @@ struct Context {
   uint8_t xer_ca=0, xer_ov=0, xer_so=0;
   double f[32]{};
   uint32_t v[128][4]{};
+  uint32_t vscr_vec[4]{};
+  uint8_t vscr_sat=0;
   uint32_t cr() const { return flags; }
   void set_cr(uint32_t value) { flags=value; }
   uint32_t xer() const { return uint32_t(xer_ca)<<29; }
@@ -47,7 +49,111 @@ struct Ram {
   bool system(uint32_t pc) { if (pc!=0x120) return false; ++calls; c.r[3]+=7; return true; }
   uint64_t ticks() { return 42; }
 };
+// Execute bytes through the normal fetch/decode/return path at a guest PC
+// outside the small RAM used for the other tests.
+struct InstructionBus : Ram {
+  uint32_t start;
+  bool fetch(uint32_t address, uint32_t& value) {
+    return Ram::fetch(address-start,value);
+  }
+};
+
+static void testPackedVectors() {
+  Context c;
+  InstructionBus bus{{c},0x83D93CFC};
+  c.lr=0xbcbcbcbc;
+  forge::PowerPC<Context,InstructionBus> cpu{c,bus};
+  using Vec = decltype(cpu)::Vec;
+  auto run=[&](uint32_t word) {
+    assert(bus.write(0,4,word) && bus.write(4,4,0x4e800020u));
+    bus.polls=0;
+    return cpu.run(bus.start,c.lr);
+  };
+  auto unary=[](unsigned op,unsigned dest,unsigned src,unsigned imm=0,unsigned shift=0) {
+    return op | ((dest&31)<<21) | ((dest>>5)<<2) | ((src&31)<<11) |
+           (src>>5) | (imm<<16) | (shift<<6);
+  };
+  auto binary=[&](unsigned op,unsigned dest,unsigned a,unsigned b) {
+    return unary(op,dest,b,a&31) | (a&32) | ((a&64)<<4);
+  };
+  // vupkd3d128 v63,v63,4 must read its own last lane before writing x,y,z,w.
+  cpu.storeVec(63,{0xcdcdcdcd,0xcdcdcdcd,0x7fffffff,0x007ffff8});
+  assert(run(0x1be4fff5));
+  assert(cpu.pc==c.lr && cpu.word==0x4e800020 && !cpu.error);
+  assert((cpu.loadVec(63)==Vec{0x4040007f,0x403ffff8,0,0x3f800000}));
+  puts("PASS 83D93CFC / 1BE4FFF5: vupkd3d128 v63,v63,4 then blr");
+
+  constexpr uint32_t unpack=0x180007f0,pack=0x18000610;
+  for (unsigned x=0;x<65536;++x) {
+    unsigned d=x&127, b=(x>>7)&127;
+    cpu.storeVec(b,{0,0,0,(x<<16)|x});
+    assert(run(unary(unpack,d,b,4+(x>>14))));
+    uint32_t expected=x==32768?0x7fc00000u:uint32_t(0x40400000+int(int16_t(x)));
+    assert((cpu.loadVec(d)==Vec{expected,expected,0,0x3f800000}));
+    assert(run(unary(pack,d,d,5)));
+    assert(c.v[d][3]==(x<<16|x));
+    assert(run(unary(unpack,d,d,12)));
+    assert(run(unary(pack,d,d,13)));
+    uint32_t half=(x&0x7c00)?x:x&0x8000;
+    assert(c.v[d][3]==(half<<16|half));
+  }
+  assert(!c.vscr_sat);
+  cpu.storeVec(88,{1,2,3,0x04010203});
+  assert(run(unary(unpack,120,88)));
+  assert((cpu.loadVec(120)==Vec{0x3f800001,0x3f800002,0x3f800003,0x3f800004}));
+  cpu.storeVec(88,{0x40400001,0x40400002,0x40400003,0x40400004});
+  assert(run(unary(pack,88,88,1,3)) && c.v[88][0]==0x04010203);
+  cpu.storeVec(88,{0,0,0x80007fff,0xffff0001});
+  assert(run(unary(unpack,88,88,16)));
+  assert((cpu.loadVec(88)==Vec{0x7fc00000,0x40407fff,0x403fffff,0x40400001}));
+  assert(run(unary(pack,88,88,18,2)));
+  assert(c.v[88][0]==0x80007fff && c.v[88][1]==0xffff0001);
+  cpu.storeVec(88,{0,0,0x7c00fc00,0x8001ffff});
+  assert(run(unary(unpack,88,88,20)));
+  assert((cpu.loadVec(88)==Vec{0x47800000,0xc7800000,0x80000000,0xc7ffe000}));
+  assert(run(unary(pack,88,88,22)) && c.v[88][2]==0x7c00fc00 && c.v[88][3]==0x8000ffff);
+  for (unsigned width : {10,20}) {
+    unsigned type=width==10?2:6;
+    uint64_t raw=1 | (uint64_t((1u<<width)-2)<<width) | (uint64_t(3)<<(width*2)) | (uint64_t(2)<<(width*3));
+    cpu.storeVec(88,{0,0,uint32_t(raw>>32),uint32_t(raw)});
+    assert(run(unary(unpack,88,88,type*4)));
+    assert((cpu.loadVec(88)==Vec{0x40400001,0x403ffffe,0x40400003,0x3f800002}));
+    c.v[88][3]=0x40400002;
+    assert(run(unary(pack,88,88,type*4+2)));
+    assert(c.v[88][2]==uint32_t(raw>>32) && c.v[88][3]==uint32_t(raw));
+  }
+  cpu.storeVec(127,{1,2,3,4});
+  assert(run(unary(0x18000710,127,127,10,1)));
+  assert((cpu.loadVec(127)==Vec{2,2,4,4}));
+  auto saved=cpu.loadVec(127);
+  assert(!run(unary(unpack,127,127,28)) && cpu.pc==bus.start && cpu.loadVec(127)==saved);
+  assert(!run(unary(pack,127,127,0)) && cpu.loadVec(127)==saved);
+
+  cpu.storeVec(99,{0x7fff8000,0x00020003,0x00040005,0x00060007});
+  cpu.storeVec(66,{0x00080009,0x000a000b,0x000c000d,0x000e000f});
+  assert(run(binary(0x14000200,125,99,66)));
+  assert((cpu.loadVec(125)==Vec{0x7f800203,0x04050607,0x08090a0b,0x0c0d0e0f}));
+  assert(c.vscr_sat==1 && run(0x10200604) && c.v[1][3]==1);
+  assert(run(0x10000644) && !c.vscr_sat);
+  assert(run(unary(0x18000380,125,125)) && c.v[125][0]==0x007fff80);
+  assert(run(unary(0x180007a0,125,125)) && c.v[125][1]==0xffffff80);
+  cpu.storeVec(99,{0x01020304,0x05060708,0x090a0b0c,0x0d0e0f10});
+  c.v[66][3]=8;
+  assert(run(binary(0x14000390,125,99,66)));
+  assert(c.v[125][0]==0x02030405 && c.v[125][3]==0x0e0f1000);
+  assert(run(binary(0x140003d0,125,99,66)));
+  assert(c.v[125][0]==0x00010203 && c.v[125][3]==0x0c0d0e0f);
+  cpu.storeVec(99,{0,0x40000000,0xc0000000,0x7fc00000});
+  cpu.storeVec(66,{0x3f800000,0x3f800000,0x3f800000,0x3f800000});
+  assert(run(binary(0x180001c0,125,99,66)));
+  assert((cpu.loadVec(125)==Vec{0,0x80000000,0x40000000,0xc0000000}));
+  assert((c.cr()&0xf0)==0);
+  assert(run(binary(0x180001c0,125,66,66)) && (c.cr()&0xf0)==0x20);
+  puts("PASS 65536 SHORT and Xenon half encodings, 128 vector registers, all D3D formats, saturation and bounds");
+}
+
 int main() {
+  testPackedVectors();
   Context c;
   Ram bus{c};
   forge::PowerPC<Context,Ram> cpu{c,bus};
@@ -104,4 +210,5 @@ int main() {
   }
   puts("PASS compiled PPC64 loop for 16384 positions");
   puts("PASS PowerPC loop, ABI, imports, memory, atomic, FPU, VMX, VMX128 and fault handling");
+  return 0;
 }

@@ -5,6 +5,7 @@
 #error This fixture is only for simulator tests
 #endif
 #import <XenithEmulatorPart.h>
+#import "../Engine/CPUReport.h"
 static id<XenithEmulatorHost> observer;
 static NSString *item;
 static NSArray *catalog;
@@ -18,6 +19,9 @@ static BOOL active;
     NSCAssert([NSFileManager.defaultManager fileExistsAtPath:data.path],@"missing Library");
     documents = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
     NSCAssert([docs.path isEqual:[documents.path stringByAppendingPathComponent:@"Xbox 360"]],@"engine data moved");
+    NSString *report = ForgeCPUMessage(0x83d93cfc,0x1be4fff5,"Проверка команды VMX128");
+    NSCAssert([report isEqualToString:@"PowerPC • Проверка команды VMX128\nPC 83D93CFC • 1BE4FFF5"],
+              @"Invalid CPU diagnostic encoding");
     observer=host;
 }
 + (BOOL)needsJIT { return NO; }
