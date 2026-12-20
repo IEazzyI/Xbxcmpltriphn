@@ -1,16 +1,18 @@
-# XboxForge 0.5.1
+# XboxForge 0.5.2
 
 ## XboxForge Play • iPhone and iPad, iOS 26+
 
 The **XboxForge Play** workflow produces **XboxForge-NoJIT.ipa**. The experimental software CPU reads PowerPC instructions as data and executes them directly. It never generates executable pages. No debugger, VPN, device pairing or JIT helper is used. No game content or signing credentials are bundled.
 
 1. Sign the ad-hoc artifact with your own profile. The application requests increased memory and extended virtual addressing. A missing capability can limit large games.
-2. Open **Игры → Выбрать ISO или файл игры** or **Выбрать папку игры** and select your Xbox 360 image, package or entire extracted game folder. Each game needs its own default.xex and accompanying data. Keep GOD packages with their .data directories. Allow space for a local copy.
+2. Open **Игры → Выбрать ISO или файл игры** or **Выбрать папку игры** and select your Xbox 360 image, package or entire extracted game folder. Each game needs its own default.xex and accompanying data. Keep GOD packages with their .data directories. For a folder containing one ISO and additional notes, select the folder and tap **Открыть**. ISO files use an APFS clone when available and a streamed copy otherwise. Allow space for the copy.
+   * With Files, you can also open an ISO in XboxForge Play.
+   * To skip the picker, open the app once and put the ISO or game folder in **On My iPhone → XboxForge Play → Xbox 360 → games**. Tap **Найти игры в games**. There is no second import step.
 3. Select the game. The menu opens per-game settings. If execution stops, check the log for the guest PC and instruction word.
 
 The [pinned Xenith source](https://github.com/ibuhs/Xenith/tree/c6332207adb7951a66606db4ed76d0fd3adc2ca2/emulators/xbox360) supplies X360iOS (XeniOS/Xenia) for the game loader, filesystem, XAM and kernel exports, Metal graphics, input and audio. Engine/prepare.py replaces the guest CPU backend, removes the dynamic translator from the execution path and excludes the developer components. The interpreter covers a subset of Xenon, including scalar, floating point, VMX and VMX128 instructions. Reservations, exception handling and FP status are incomplete. Expect slow execution. No retail title has been confirmed playable. The built-in Pulse score runs through the same software CPU. The separate compiler tab still supports ahead-of-time compilation.
 
-Run `c++ -std=c++20 -O2 Tests/PlayerCPU.cpp -o /tmp/ppc && /tmp/ppc` for the portable CPU tests. To package the device app on an Apple silicon Mac with Xcode 26, check out ibuhs/Xenith at the revision in play.yml under build/vendor, then run `bash Engine/build-core.sh && bash Play/build.sh iphoneos` from a clean checkout. The simulator uses an Objective-C fixture to exercise the host contract. It also checks 7,777 rounds of interpreted Pulse against the ahead-of-time ARM64 version. The device framework requires an actual iPhone or iPad.
+Run `c++ -std=c++20 -O2 Tests/PlayerCPU.cpp -o /tmp/ppc && /tmp/ppc` for the portable CPU tests. To package the device app on an Apple silicon Mac with Xcode 26, check out ibuhs/Xenith at the revision in play.yml under build/vendor, then run `bash Engine/build-core.sh && bash Play/build.sh iphoneos` from a clean checkout. The simulator uses an Objective-C fixture to exercise the host contract. It presents the system picker and supplies test URLs via its delegate on both sides of dismissal. It checks both paths with a sparse 8,738,846,720-byte test image. This does not test a physical device or retail disc. It also checks 7,777 rounds of interpreted Pulse against the ahead-of-time ARM64 version. The device framework requires an actual iPhone or iPad.
 
 ## XboxForge compiler • iOS 17+
 

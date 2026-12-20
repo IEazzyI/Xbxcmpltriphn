@@ -4,15 +4,14 @@ import UniformTypeIdentifiers
 
 // Each presentation gets a new controller. A previously opened file dialog
 // cannot leave the folder dialog with a file-only content filter, or vice versa.
-enum XboxPickerMode: String, Identifiable {
+enum XboxPickerMode: String {
     case gameFile, gameFolder, compiler
-    var id: String { rawValue }
 
     var types: [UTType] {
         if self == .gameFolder { return [.folder] }
         // File Providers can label the same ISO as a disk image, generic
         // data, or a dynamic UTI. Validate what was picked after opening.
-        var types: [UTType] = [.item, .data, .diskImage]
+        var types: [UTType] = [.data, .diskImage]
         let suffixes = self == .compiler ? ["iso","xex","ppc"] : ["iso","xex","zar"]
         for ext in suffixes {
             if let type = UTType(filenameExtension:ext), !types.contains(type) {
@@ -23,7 +22,7 @@ enum XboxPickerMode: String, Identifiable {
     }
 }
 
-// Keep the URL granted by Files alive across sheet dismissal and a queued scan.
+// Keep the URL granted by Files alive across picker dismissal and a queued scan.
 final class XboxSource {
     let url: URL
     private let scoped: Bool
@@ -37,47 +36,70 @@ final class XboxSource {
     }
 }
 
-struct XboxFileBrowser: UIViewControllerRepresentable {
-    #if targetEnvironment(simulator) && FORGE_PLAY
-    @MainActor static weak var visiblePicker: UIDocumentPickerViewController?
-    #endif
-    let mode: XboxPickerMode
-    let complete: (XboxSource?) -> Void
+// Anchor the presenter to the tapped window even in a multi-window scene.
+struct XboxBrowserAnchor: UIViewRepresentable {
+    let browser: XboxFileBrowser
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        browser.anchor = view
+        return view
+    }
+    func updateUIView(_ view: UIView, context: Context) { browser.anchor = view }
+}
 
-    func makeCoordinator() -> Coordinator { Coordinator(mode,complete) }
+// Files can close its view before delivering the security-scoped URL. Retain
+// the delegate in the library, independently of the view being dismissed.
+@MainActor final class XboxFileBrowser: NSObject, ObservableObject,
+                                        UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+    enum Answer {
+        case picked(XboxSource), cancelled, unavailable
+    }
+    weak var anchor: UIView?
+    private(set) var current: UIDocumentPickerViewController?
+    private var completion: ((Answer) -> Void)?
 
-    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        // Open in place. Only the library makes a local copy of a multi-GB image.
+    func present(_ mode: XboxPickerMode, complete: @escaping (Answer) -> Void) {
+        guard let presenter = anchor?.window?.rootViewController,
+              presenter.presentedViewController == nil else {
+            complete(.unavailable)
+            return
+        }
         let picker = UIDocumentPickerViewController(forOpeningContentTypes:mode.types, asCopy:false)
-        picker.delegate = context.coordinator
+        picker.delegate = self
         picker.allowsMultipleSelection = false
         picker.shouldShowFileExtensions = true
-        #if targetEnvironment(simulator) && FORGE_PLAY
-        Self.visiblePicker = picker
-        #endif
-        return picker
+        current = picker
+        completion = complete
+        picker.presentationController?.delegate = self
+        presenter.present(picker, animated:true)
+        picker.presentationController?.delegate = self
+        if picker.presentingViewController == nil { finish(picker,.unavailable) }
     }
 
-    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+    private func finish(_ picker: UIDocumentPickerViewController, _ result: Answer) {
+        guard current === picker else { return }
+        let reply = completion
+        current = nil
+        completion = nil
+        reply?(result)
+    }
 
-    @MainActor final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        private var completion: ((XboxSource?) -> Void)?
-        let mode: XboxPickerMode
-        init(_ mode: XboxPickerMode, _ completion: @escaping (XboxSource?) -> Void) {
-            self.mode = mode
-            self.completion = completion
-        }
-
-        private func finish(_ source: XboxSource?) {
-            let answer = completion
-            completion = nil
-            answer?(source)
-        }
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            finish(urls.first.map(XboxSource.init))
-        }
-        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-            finish(nil)
-        }
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first else { finish(controller,.unavailable); return }
+        finish(controller,.picked(XboxSource(url)))
+    }
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentAt url: URL) {
+        documentPicker(controller,didPickDocumentsAt:[url])
+    }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        finish(controller,.cancelled)
+    }
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        // Swiping the sheet away may skip documentPickerWasCancelled. Re-enable
+        // the buttons but leave this request valid until Files answers or the
+        // user starts another presentation. No timer can discard a late URL.
+        guard current === presentationController.presentedViewController else { return }
+        completion?(.cancelled)
     }
 }

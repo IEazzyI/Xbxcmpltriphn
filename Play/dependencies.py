@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 REV = "c6332207adb7951a66606db4ed76d0fd3adc2ca2"
-RELEASE = "0.5.1"
+RELEASE = "0.5.2"
 HEADER_HASH = "7ba93a0c818ef485a7609a1b99f4423c3ccbaec220769ee8f8763fc34620f648"
 PLAYER = "com.xboxforge.play"
 CORE = "Frameworks/XenithXbox360.framework"
@@ -47,6 +47,13 @@ def write_info(app, simulator=False):
         CFBundleExecutable="XboxForgePlay", MinimumOSVersion="26.0",
         CFBundleSupportedPlatforms=["iPhoneSimulator" if simulator else "iPhoneOS"],
         UIDeviceFamily=[1,2], UIFileSharingEnabled=True, LSSupportsOpeningDocumentsInPlace=True,
+        CFBundleDocumentTypes=[dict(CFBundleTypeName="Xbox 360",CFBundleTypeRole="Viewer",
+            LSHandlerRank="Alternate",LSItemContentTypes=["public.iso-image","public.disk-image",
+                "com.xboxforge.iso","com.xboxforge.zar"])],
+        UTImportedTypeDeclarations=[
+            dict(UTTypeIdentifier="com.xboxforge."+ext,UTTypeDescription="Xbox 360 "+ext.upper(),
+                 UTTypeConformsTo=["public.disk-image" if ext=="iso" else "public.data"],
+                 UTTypeTagSpecification={"public.filename-extension":[ext]}) for ext in ("iso","zar")],
         UIApplicationSupportsIndirectInputEvents=True, GCSupportsControllerUserInteraction=True,
         GCSupportedGameControllers=[dict(ProfileName="ExtendedGamepad")],GCSupportsGameMode=True,
         UISupportedInterfaceOrientations=["UIInterfaceOrientationPortrait",
@@ -59,7 +66,7 @@ def write_info(app, simulator=False):
         NSBluetoothAlwaysUsageDescription="Подключение игровых контроллеров.",
         NSPhotoLibraryAddUsageDescription="Сохранение снимков экрана игры.",
         UISupportedExternalAccessoryProtocols=["com.xiaoji.M2boot"],
-        CFBundleVersion="6", CFBundleShortVersionString=RELEASE, ForgeCPU="Interpreter",
+        CFBundleVersion="7", CFBundleShortVersionString=RELEASE, ForgeCPU="Interpreter",
         ForgeRuntimeVersion=RELEASE, ForgeRuntimeSource=(
             f"https://github.com/ibuhs/Xenith/tree/{REV}/emulators/xbox360"))
     (app/"Info.plist").write_bytes(plistlib.dumps(info))

@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
     #endif
 }
 struct ContentView: View {
-    @State private var importing: XboxPickerMode?
+    @StateObject private var browser = XboxFileBrowser()
     @State private var busy = false
     @State private var result = ForgeResult(log:"Выберите файл для анализа.")
     @MainActor private func compile(_ input: Data, name: String) {
@@ -39,7 +39,7 @@ struct ContentView: View {
                         Label("Собрать тест функций",systemImage:"function")
                     }.disabled(busy)
                     Text("В PPC Lab введи 0 в r3 и нажми «Выполнить ARM64». После вызова функции и 10 повторов в r3 будет 55 (0x37).").font(.footnote)
-                    Button { importing = .compiler } label: {
+                    Button { openCompilerFile() } label: {
                         Label("Выбрать ISO, XEX или PPC",systemImage:"folder")
                     }.disabled(busy)
                     if busy { ProgressView("Чтение и компиляция…") }
@@ -77,17 +77,21 @@ struct ContentView: View {
             }
         }
         #endif
-        .sheet(item:$importing) { mode in
-            XboxFileBrowser(mode:mode) { source in
-                importing = nil
-                guard let source else { return }
+        .background(XboxBrowserAnchor(browser:browser))
+    }
+    private func openCompilerFile() {
+        browser.present(.compiler) { answer in
+            switch answer {
+            case .cancelled: break
+            case .unavailable: result = ForgeResult(log:"Не удалось открыть «Файлы». Повторите выбор.")
+            case .picked(let source):
                 busy = true
                 result = ForgeResult(log:"Открытие файла…")
                 Task { @MainActor in
                     defer { busy = false }
                     do {
                         result = try await Task.detached(priority:.userInitiated) {
-                            try ForgeResult.build(source.url)
+                            try withExtendedLifetime(source) { try ForgeResult.build(source.url) }
                         }.value
                     } catch { result = ForgeResult(log:error.localizedDescription) }
                 }

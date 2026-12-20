@@ -7,6 +7,7 @@
 #import <XenithEmulatorPart.h>
 static id<XenithEmulatorHost> observer;
 static NSString *item;
+static NSArray *catalog;
 static NSURL *gamesURL;
 static BOOL active;
 @interface XenithXbox360 : NSObject <XenithEmulatorPart>
@@ -16,14 +17,25 @@ static BOOL active;
     NSCAssert([NSFileManager.defaultManager fileExistsAtPath:docs.path],@"missing Documents");
     NSCAssert([NSFileManager.defaultManager fileExistsAtPath:data.path],@"missing Library");
     gamesURL = [docs URLByAppendingPathComponent:@"games" isDirectory:YES];
-    [NSFileManager.defaultManager createDirectoryAtURL:gamesURL withIntermediateDirectories:YES attributes:nil error:nil];
+    NSCAssert([NSFileManager.defaultManager fileExistsAtPath:gamesURL.path],@"missing games drop folder");
     observer=host;
 }
 + (BOOL)needsJIT { return NO; }
-+ (NSArray *)games {
-    return item ? @[@{@"path":item,@"title":item.lastPathComponent,@"id":@"00000001",@"discs":@2}] : @[];
++ (NSArray *)games { return catalog ?: @[]; }
++ (void)refreshGames:(void (^)(void))done {
+    NSMutableArray *rows = [NSMutableArray array];
+    for (NSURL *file in [NSFileManager.defaultManager enumeratorAtURL:gamesURL
+         includingPropertiesForKeys:nil options:NSDirectoryEnumerationSkipsHiddenFiles errorHandler:nil]) {
+        NSString *name = file.lastPathComponent.lowercaseString;
+        NSURL *game = nil;
+        if ([name isEqualToString:@"default.xex"]) game = file.URLByDeletingLastPathComponent;
+        if ([name.pathExtension isEqualToString:@"iso"] && [self takesFile:file]) game = file;
+        if (game) [rows addObject:@{@"path":game.path,@"title":game.lastPathComponent,
+                                    @"id":@"00000001",@"discs":@2}];
+    }
+    catalog = rows.copy;
+    dispatch_async(dispatch_get_main_queue(),done);
 }
-+ (void)refreshGames:(void (^)(void))done { dispatch_async(dispatch_get_main_queue(),done); }
 + (void)pictureOf:(NSString *)game wide:(BOOL)wide done:(void (^)(UIImage *))done { done(nil); }
 + (BOOL)takesFile:(NSURL *)file {
     NSFileManager *fm = NSFileManager.defaultManager;
@@ -35,8 +47,16 @@ static BOOL active;
         return NO;
     }
     if (![file.pathExtension.lowercaseString isEqualToString:@"iso"]) return NO;
-    NSData *data = [NSData dataWithContentsOfURL:file];
-    return data.length >= 65556 && memcmp((const char *)data.bytes+65536,"MICROSOFT*XBOX*MEDIA",20)==0;
+    NSFileHandle *disc = [NSFileHandle fileHandleForReadingFromURL:file error:nil];
+    if (!disc) return NO;
+    BOOL found = NO;
+    for (NSNumber *position in @[@0x10000,@0x2090000,@0xFDA0000,@0x18310000]) {
+        if (![disc seekToOffset:position.unsignedLongLongValue error:nil]) continue;
+        NSData *magic = [disc readDataUpToLength:20 error:nil];
+        if (magic.length == 20 && !memcmp(magic.bytes,"MICROSOFT*XBOX*MEDIA",20)) { found = YES; break; }
+    }
+    [disc closeFile];
+    return found;
 }
 + (void)addFile:(NSURL *)file progress:(void (^)(double))progress done:(void (^)(NSString *))done {
     NSURL *dest = [gamesURL URLByAppendingPathComponent:file.lastPathComponent];
@@ -46,11 +66,11 @@ static BOOL active;
         done(error.localizedDescription);
         return;
     }
-    item = dest.path;
     dispatch_async(dispatch_get_main_queue(),^{ progress(1.0); done(nil); });
 }
 + (void)play:(NSString *)game {
-    NSCAssert(!active && [game isEqual:item],@"bad launch");
+    NSCAssert(!active && [[catalog valueForKey:@"path"] containsObject:game],@"bad launch");
+    item = game;
     active=YES;
     [observer emulatorGameStarts:game];
     [observer emulatorGame:game status:@"Starting…"];
@@ -63,7 +83,7 @@ static BOOL active;
 + (UIInterfaceOrientationMask)orientations { return active ? UIInterfaceOrientationMaskLandscape : 0; }
 + (void)openSettingsClosed:(void (^)(void))closed { closed(); }
 + (void)openGame:(NSString *)game closed:(void (^)(void))closed {
-    NSCAssert([game isEqual:item],@"bad game settings");
+    NSCAssert([[catalog valueForKey:@"path"] containsObject:game],@"bad game settings");
     closed();
 }
 @end

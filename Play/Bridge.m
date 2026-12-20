@@ -1,6 +1,15 @@
 #import "Bridge.h"
 #import <XenithEmulatorPart.h>
 #import <dlfcn.h>
+#import <sys/clonefile.h>
+#import <sys/stat.h>
+#import <errno.h>
+
+static NSURL *GamesFolder(void) {
+    NSURL *documents = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory
+                                                       inDomains:NSUserDomainMask].firstObject;
+    return [documents URLByAppendingPathComponent:@"Xbox 360/games" isDirectory:YES];
+}
 
 @interface XFEngine () <XenithEmulatorHost>
 @property(nonatomic,assign) Class<XenithEmulatorPart> part;
@@ -34,7 +43,7 @@
     NSURL *data = [[fm URLsForDirectory:NSLibraryDirectory inDomains:NSUserDomainMask].firstObject
         URLByAppendingPathComponent:@"Xbox 360" isDirectory:YES];
     NSError *error = nil;
-    for (NSURL *folder in @[docs,data]) {
+    for (NSURL *folder in @[docs,data,GamesFolder()]) {
         if (![fm createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:&error])
             return error.localizedDescription;
     }
@@ -59,15 +68,14 @@ static BOOL Contains(NSString *parent, NSString *item) {
 
 static NSURL *GameFolderSearch(NSURL *folder, NSString **problem) {
     NSFileManager *fm = NSFileManager.defaultManager;
-    NSURL *docs = [fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
-    NSString *library = Canonical([docs URLByAppendingPathComponent:@"Xbox 360/games" isDirectory:YES]);
+    NSString *library = Canonical(GamesFolder());
     NSString *selected = Canonical(folder);
     if (Contains(selected,library)) {
         *problem = @"Выберите отдельную папку игры. В этой папке находится сама библиотека XboxForge.";
         return nil;
     }
     if (Contains(library,selected)) {
-        *problem = @"Эта папка уже в библиотеке. Нажмите «Обновить».";
+        *problem = @"Эта папка уже в библиотеке. Нажмите «Найти игры в games».";
         return nil;
     }
     for (NSUInteger level=0; level<4; ++level) {
@@ -110,7 +118,7 @@ static NSURL *GameFolderSearch(NSURL *folder, NSString **problem) {
         if (dirs.count != 1 || !Contains(selected,Canonical(dirs.firstObject))) break;
         folder = dirs.firstObject;
     }
-    *problem = @"Папка игры не найдена. Откройте папку, где лежит default.xex или пакет GOD с каталогом .data, и нажмите «Открыть».";
+    *problem = @"В папке нет игры. Выберите папку с одним ISO, с default.xex или с пакетом GOD и его каталогом .data.";
     return nil;
 }
 
@@ -132,6 +140,10 @@ static NSURL *GameFolderSearch(NSURL *folder, NSString **problem) {
         *problem = @"Выберите папку игры целиком. Рядом с default.xex должны быть данные игры.";
         return nil;
     }
+    if (Contains(Canonical(GamesFolder()),Canonical(url))) {
+        *problem = @"Игра уже в games. Нажмите «Найти игры в games».";
+        return nil;
+    }
     if (![self.part takesFile:url]) {
         *problem = [url.pathExtension.lowercaseString isEqualToString:@"iso"]
             ? @"Не удалось прочитать раздел Xbox в ISO. Проверьте, что образ скачан полностью и относится к Xbox 360."
@@ -139,6 +151,38 @@ static NSURL *GameFolderSearch(NSURL *folder, NSString **problem) {
         return nil;
     }
     return url;
+}
+
+// Clone only ordinary ISO files on a compatible volume. clonefile creates an
+// independent file without overwriting a destination or duplicating all its
+// blocks. Other volumes use the original coordinated, streaming importer.
+static BOOL CloneImage(NSURL *file, NSString **problem) {
+    if (![file.pathExtension.lowercaseString isEqualToString:@"iso"]) return NO;
+    struct stat info;
+    if (lstat(file.fileSystemRepresentation,&info) != 0 || !S_ISREG(info.st_mode)) return NO;
+    NSURL *root = GamesFolder();
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSError *error = nil;
+    if (![fm createDirectoryAtURL:root withIntermediateDirectories:YES attributes:nil error:&error]) {
+        *problem = error.localizedDescription;
+        return NO;
+    }
+    NSURL *dest = [root URLByAppendingPathComponent:file.lastPathComponent isDirectory:NO];
+    if (clonefile(file.fileSystemRepresentation,dest.fileSystemRepresentation,
+                  CLONE_NOFOLLOW | CLONE_NOOWNERCOPY) == 0) return YES;
+    if (errno == EEXIST) {
+        *problem = @"Образ с таким именем уже есть в games. Проверьте список игр или переименуйте новый ISO.";
+        return NO;
+    }
+    // Only check free space when a full second copy is actually necessary.
+    NSNumber *available = nil;
+    if ([root getResourceValue:&available forKey:NSURLVolumeAvailableCapacityForImportantUsageKey error:nil]
+        && available && available.longLongValue < info.st_size) {
+        NSString *size = [NSByteCountFormatter stringFromByteCount:info.st_size
+                                                       countStyle:NSByteCountFormatterCountStyleFile];
+        *problem = [NSString stringWithFormat:@"Не хватает места для копии (%@). Переместите ISO в XboxForge Play → Xbox 360 → games и нажмите «Найти игры в games».",size];
+    }
+    return NO;
 }
 
 - (void)importURL:(NSURL *)url folder:(BOOL)expectFolder progress:(void (^)(double))progress
@@ -153,14 +197,16 @@ static NSURL *GameFolderSearch(NSURL *folder, NSString **problem) {
         NSError *coordinationError = nil;
         __block NSString *failure = nil;
         __block NSURL *source = nil;
+        __block BOOL cloned = NO;
         // Materialize provider files before Xenith checks the disc signature.
         // The transfer has its own coordinated read. Never nest the two.
         [reader coordinateReadingItemAtURL:url options:NSFileCoordinatorReadingWithoutChanges
             error:&coordinationError byAccessor:^(NSURL *readURL) {
                 NSString *reason = nil;
                 NSURL *resolved = [self checkedSource:readURL folder:expectFolder failure:&reason];
+                if (resolved && !reason) cloned = CloneImage(resolved,&reason);
                 failure = reason;
-                if (resolved) {
+                if (resolved && !cloned && !failure) {
                     // Keep the original security-scoped path when the provider
                     // returned a temporary path valid only inside its accessor.
                     source = url;
@@ -171,11 +217,12 @@ static NSURL *GameFolderSearch(NSURL *folder, NSString **problem) {
                     }
                 }
             }];
-        if (!source && !failure) {
+        if (!cloned && !source && !failure) {
             failure = coordinationError.localizedDescription ?: @"Файлы не предоставили доступ к игре.";
         }
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (!source) completion(failure);
+            if (cloned) { progress(1); completion(nil); }
+            else if (!source) completion(failure);
             else [self.part addFile:source progress:progress done:completion];
         });
     });
