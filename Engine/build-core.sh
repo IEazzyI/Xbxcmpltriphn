@@ -15,6 +15,16 @@ export CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
 export CMAKE_OBJC_COMPILER_LAUNCHER=ccache CMAKE_OBJCXX_COMPILER_LAUNCHER=ccache
 mkdir -p "$WORK"
 trap 'ccache --show-stats || true' EXIT
+# Xcode 26 can ship the metal driver without the actual toolchain. Probe a
+# compile, since locating the driver alone also succeeds on those runners.
+check_metal_compiler() {
+    printf '%s\n' 'kernel void verify_toolchain(device unsigned *out [[buffer(0)]], unsigned i [[thread_position_in_grid]]) { out[i] = i; }' > "$WORK/probe.metal"
+    xcrun --sdk iphoneos metal -c "$WORK/probe.metal" -o "$WORK/probe.air"
+}
+if ! check_metal_compiler; then
+    xcodebuild -downloadComponent MetalToolchain
+    check_metal_compiler
+fi
 python3 "$HERE/stage.py" "$HERE/X360iOS" "$SOURCE"
 python3 Engine/prepare.py "$SOURCE" "$HERE"
 (cd "$SOURCE"; python3 xenia-build.py slang)
