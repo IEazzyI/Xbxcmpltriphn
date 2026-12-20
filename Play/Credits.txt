@@ -1,12 +1,12 @@
-XboxForge Play 0.4.0 • исходный код приложения и сборки
+XboxForge Play 0.5.0 • исходный код приложения и сборки
 https://github.com/IEazzyI/Xbxcmpltriphn
 
-The Xbox 360 runtime is the Xbox-only component from Xenith emulators-v0.2.0, by ibuhs. No other emulator or console game is included. The extension bundle identifiers and versions are set for this host. Executable code is unchanged apart from packaging signatures.
+Built from the Xbox 360 component of ibuhs/Xenith with the XboxForge PowerPC interpreter. The native CPU code generator and debugger extensions are excluded.
 
 Runtime source, dependencies, notices and build scripts
 https://github.com/ibuhs/Xenith/tree/c6332207adb7951a66606db4ed76d0fd3adc2ca2/emulators/xbox360
 
-X360iOS is based on XeniOS and Xenia. LocalDevVPN is by the SideStore Team, Stossy11 and Magesh K. The developer connection uses Lintra, idevice and StikJIT. Full acknowledgements and DeveloperNotices are included in the Xbox 360 framework.
+X360iOS is based on XeniOS and Xenia. The upstream acknowledgements and license are included with the framework.
 
 Copyright (c) 2015, Ben Vanik.
 All rights reserved.

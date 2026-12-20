@@ -46,7 +46,6 @@ struct Disc: Identifiable {
     private var needsRefresh = false
     private var wasIdleDisabled = false
     private var pendingImport: URL?
-    @Published private(set) var missing: [String] = []
     private let lastAttemptKey = "XboxForge.Play.lastAttempt"
 
     // Remember only coarse launch stages. If iOS terminates the process, the
@@ -68,22 +67,7 @@ struct Disc: Identifiable {
         if let last = UserDefaults.standard.string(forKey:lastAttemptKey) {
             record("Предыдущий запуск завершился без сигнала выхода. Последний этап • "+last)
         }
-        missing.removeAll()
-        #if !targetEnvironment(simulator)
-        let modules = [("PlugIns/X360iOSTunnel.appex","Tunnel"),
-                       ("Extensions/X360iOSJITHelper.appex","JITHelper")]
-        for (path,suffix) in modules {
-            let url = bundle.bundleURL.appendingPathComponent(path)
-            let expected = (bundle.bundleIdentifier ?? "")+"."+suffix
-            guard let component = Bundle(url:url), component.bundleIdentifier == expected,
-                  let exe = component.executableURL, FileManager.default.fileExists(atPath:exe.path) else {
-                missing.append(suffix)
-                record(suffix+" • отсутствует или изменён идентификатор")
-                continue
-            }
-            record(suffix+" • установлен")
-        }
-        #endif
+        record("Процессор • интерпретатор PowerPC без JIT")
     }
 
     var busy: Bool { scanning || transfer || sheet || running }
@@ -132,7 +116,7 @@ struct Disc: Identifiable {
                 state = "Запуск прерван"
             }
         case "status":
-            let names = ["Turning on JIT…":"Включение JIT…","Starting…":"Запуск игры…","Closing…":"Выход…"]
+            let names = ["Starting…":"Запуск игры…","Closing…":"Выход…"]
             state = names[value] ?? value
             if !state.isEmpty {
                 record(state)
@@ -144,7 +128,7 @@ struct Disc: Identifiable {
             // Never persist paths, pairing information or verbose controller traces.
             if value == "xbox360: the game was not started" {
                 record("Игра не запустилась")
-                if error == nil { error = "Игра не запустилась. Проверьте JIT, подпись и файлы игры." }
+                if error == nil { error = "Игра не запустилась. Откройте журнал запуска и проверьте файлы игры." }
             }
         default: break
         }
@@ -255,13 +239,8 @@ struct PlayHome: View {
                             Label("Добавить игру",systemImage:"plus.circle.fill").font(.headline)
                         }.disabled(library.disabled)
                         Button { library.settings() } label: {
-                            Label("Настройки XeniOS и JIT",systemImage:"slider.horizontal.3")
+                            Label("Настройки XeniOS",systemImage:"slider.horizontal.3")
                         }.disabled(library.disabled)
-                        if !library.missing.isEmpty {
-                            Label("Проверьте подпись расширений " + library.missing.joined(separator:", ") +
-                                  ". Встроенное подключение JIT может не работать.",systemImage:"exclamationmark.triangle")
-                                .font(.footnote).foregroundStyle(.orange)
-                        }
                         if !library.state.isEmpty {
                             HStack {
                                 if library.busy { ProgressView() }
@@ -277,7 +256,7 @@ struct PlayHome: View {
                             Button("Остановить",role:.destructive) { library.quit() }
                         }
                     } footer: {
-                        Text("Для игр Xbox 360 нужен JIT. Перед первым запуском откройте Developer Connection в настройках XeniOS.")
+                        Text("PowerPC без JIT. Совместимость экспериментальная. Возможны низкая скорость и остановки на неподдерживаемых командах.")
                     }
                     Section("Xbox 360") {
                         if library.catalog.isEmpty && !library.busy {
@@ -288,7 +267,7 @@ struct PlayHome: View {
                             GameRow(game:disc, library:library)
                         }
                     }
-                    Section("Без JIT") {
+                    Section("Встроенный тест") {
                         Button { pulse = true } label: {
                             HStack {
                                 Image(systemName:"waveform.path.ecg").font(.title2)

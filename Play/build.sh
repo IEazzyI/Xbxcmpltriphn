@@ -57,7 +57,7 @@ swiftc -import-objc-header Core/Forge.h Core/*.swift Tools/main.swift "$base/hos
 plutil -lint "$app/Info.plist"
 if [[ "$platform" == iphoneos ]]; then
     python3 Play/dependencies.py finish "$app"
-    (cd "$base" && zip -qry XboxForge-Play.ipa Payload && unzip -tq XboxForge-Play.ipa)
+    (cd "$base" && zip -qry XboxForge-NoJIT.ipa Payload && unzip -tq XboxForge-NoJIT.ipa)
 else
     codesign --force -s - "$app"
 fi

@@ -26,6 +26,8 @@
         @selector(openSettingsClosed:), @selector(openGame:closed:)};
     for (size_t i=0; i<sizeof(methods)/sizeof(SEL); ++i)
         if (![part respondsToSelector:methods[i]]) return @"Неполный интерфейс модуля Xbox 360.";
+    if (![part respondsToSelector:@selector(needsJIT)] || [part needsJIT])
+        return @"Для этой сборки нужен модуль PowerPC без JIT.";
     NSFileManager *fm = NSFileManager.defaultManager;
     NSURL *docs = [[fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject
         URLByAppendingPathComponent:@"Xbox 360" isDirectory:YES];

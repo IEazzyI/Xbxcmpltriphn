@@ -1,0 +1,102 @@
+"""Install the software PowerPC backend in the pinned, staged X360iOS tree."""
+from pathlib import Path
+import re
+import shutil
+import sys
+
+source, vendor = map(Path, sys.argv[1:])
+engine = Path(__file__).resolve().parent
+xe = source / "src/xenia"
+
+def edit(path, *changes):
+    data = path.read_text()
+    for before, after in changes:
+        if isinstance(before, tuple):
+            start, stop = before
+            i = data.index(start)
+            j = data.index(stop, i+len(start))
+            data = data[:i] + after + data[j:]
+        else:
+            if before not in data:
+                raise ValueError(f"Missing source in {path}: {before}")
+            data = data.replace(before, after)
+    path.write_text(data)
+
+# No debugger, device pairing or Swift app extensions. The app links only
+# portable CPU code. Retain the C++ kernel, XEX loader, VFS, input and Metal.
+(source/"cmake/ios/X360iOS.cmake").write_text("")
+edit(source/"cmake/ios/App.cmake", ("  xenia-cpu-backend-a64\n", ""))
+edit(xe/"emulator.cc",
+     (("  std::unique_ptr<xe::cpu::backend::Backend> backend;",
+       '  XELOGI("{}: Initializing Processor...'),
+      '  auto backend = std::make_unique<xe::cpu::backend::NullBackend>();\n'
+      '  XELOGI("XboxForge-PPC-interpreter");\n\n'))
+edit(xe/"app/xenia_main_ios.mm",
+     (("  // The JIT tool stops", "  ios_context.set_emulation_pause_callback"), ""))
+edit(xe/"cpu/ppc/ppc_frontend.cc",
+     ('#include "xenia/cpu/ppc/ppc_frontend.h"',
+      '#include "xenia/cpu/ppc/ppc_frontend.h"\n#include "xenia/cpu/function.h"'),
+     (("  auto translator = translator_pool_.Allocate(this);", "\n}"),
+      "  if (!function->has_end_address()) function->set_end_address(function->address());\n"
+      "  return true;"))
+backend = xe/"cpu/backend"
+edit(backend/"null_backend.h", ('return "null";', 'return "interpreter";'))
+for h in engine.glob("*.hpp"):
+    shutil.copyfile(h, backend/h.name)
+edit(backend/"null_backend.cc",
+     ("namespace xe {", (engine/"Interpreter.inc").read_text()+"\nnamespace xe {"),
+     ("  return nullptr;\n}", "  return std::make_unique<InterpretedFunction>(module, address);\n}"))
+# IOSJitMemory has no consumers in this build. Leaving its implementation out
+# makes an accidental new dependency a link error.
+(backend/"jit_memory_ios.cc").write_text("")
+
+ios = xe/"ui/ios"
+edit(ios/"app/ios_app_delegate.mm", ("[X360DeviceSetup registerPairing];", ""))
+edit(ios/"settings/ios_settings_hub_view_controller.mm",
+     (("                   [XeniaSettingsHubItem\n                       itemWithKind:XeniaSettingsHubCategoryKindDeveloperConnection",
+       "                   [XeniaSettingsHubItem\n                       itemWithKind:XeniaSettingsHubCategoryKindAppearance"), ""),
+     ("      return [X360DeviceSetup makeControllerWithCompletion:nil];", "      return nil;"))
+view = ios/"app/ios_main_view_controller.mm"
+edit(view,
+     ("    X360UpdateShortcutParameters();", ""),
+     ("- (void)setupLauncherOverlay {", "- (void)evaluateAutomaticJITIfNeeded {}\n\n- (void)setupLauncherOverlay {"),
+     (("- (void)presentJITRequiredAlertForLaunchPath:", "- (void)updateMemoryEntitlementStatusUI;"), ""),
+     (("- (BOOL)requestStikDebugJITHandoffForPendingLaunchPath:", "- (void)setTouchLayoutEditModeActive:"), ""),
+     ("- (void)scheduleNextJITPoll;\n",""),
+     (("  // Start polling for JIT.", "  [self startJITPoll];"), ""),
+     (("  if (!self.gameRunning) {\n    [self noteJITTurnedOff];", "  if (!self.gameRunning && self.launcherOverlayView.hidden"), ""),
+     (("// JIT polling --", "- (void)setupLauncherOverlay {"), ""),
+     (("  self.launcherOverlayView.openStikDebugHandler = ^{", "  };"), "  self.launcherOverlayView.openStikDebugHandler = ^{\n"),
+     (("- (void)updateJITStatusIndicator {", "- (void)updateMemoryEntitlementStatusUI {"), ""),
+     (("- (void)presentJITRequiredAlertForLaunchPath:", "- (void)presentMemoryEntitlementWarningForLaunchPath:"), ""),
+     (("- (BOOL)requestStikDebugJITHandoffForPendingLaunchPath:", "- (void)copyLaunchURLForGameAtIndex:"), ""),
+     (("  if (!self.jitAcquired) {\n    pending_external_launch_path_", "  [self launchGameAtPath:launch_path displayName:display_name];"), ""),
+     (("  if ([self noteJITTurnedOff]) {", "  if (!skipMemoryEntitlementWarning) {"), ""),
+     (("  if ([self noteJITTurnedOff]) {", "  UIAlertController* alert ="), ""),
+     ("  [self startJITPoll];", ""),
+     ("  [self updateJITStatusIndicator];", ""),
+     ("  [self updateJITAvailabilityUI];", ""),
+     ("  [self evaluateAutomaticJITIfNeeded];", ""))
+assert not re.search(r"X360DeviceSetup |X360JITIsUsable|IOSJitMemory::|requestAutomaticJIT", view.read_text())
+
+# Build a separate copy of the host adapter, leaving the vendor checkout intact.
+glue = source.parent/"XenithXbox360.mm"
+shutil.copyfile(vendor/glue.name, glue)
+edit(glue,
+     (('extern "C" BOOL X360JITIsUsable(void);', "\n"), ""),
+     ("    [X360DeviceSetup registerPairing];", ""),
+     (('+ (BOOL)needsJIT {', '+ (void)play:'), '+ (BOOL)needsJIT { return NO; }\n\n'),
+     ('Status(X360JITIsUsable() ? @"Starting…" : @"Turning on JIT…");', 'Status(@"Starting…");'),
+     ('@implementation XenithXbox360\n', r'''
+extern "C" void ForgeCPUError(unsigned pc, unsigned word, const char* reason) {
+  NSString* message = [[NSString alloc] initWithFormat:@"PowerPC • %s • PC %08X • %08X", reason, pc, word];
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [g_host emulatorLog:message];
+    if (g_game) [g_host emulatorGame:g_game needsAttention:message];
+    [message release];
+  });
+}
+
+@implementation XenithXbox360
+'''))
+print("PowerPC interpreter installed in staged sources")

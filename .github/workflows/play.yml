@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'Play/**'
+      - 'Engine/**'
       - 'App/**'
       - 'Core/**'
       - 'Runtime/**'
@@ -19,7 +20,7 @@ jobs:
       matrix:
         platform: [iphoneos, iphonesimulator]
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,6 +30,32 @@ jobs:
           set -euo pipefail
           XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
           echo "DEVELOPER_DIR=$XCODE/Contents/Developer" >> "$GITHUB_ENV"
+      - name: Test interpreter
+        run: |
+          xcrun clang++ -O2 -std=c++20 -Wall -Wextra -Werror Tests/PlayerCPU.cpp -o /tmp/ppc
+          /tmp/ppc
+      - uses: actions/checkout@v4
+        if: matrix.platform == 'iphoneos'
+        with:
+          repository: ibuhs/Xenith
+          ref: c6332207adb7951a66606db4ed76d0fd3adc2ca2
+          path: build/vendor
+          sparse-checkout: emulators/xbox360
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        if: matrix.platform == 'iphoneos'
+        with:
+          path: build/ccache
+          key: forge-apple-26-${{ github.sha }}
+          restore-keys: forge-apple-26-
+      - name: Build ARM64 framework with the software CPU
+        if: matrix.platform == 'iphoneos'
+        run: bash Engine/build-core.sh
+      - uses: actions/cache/save@v4
+        if: always() && !cancelled() && matrix.platform == 'iphoneos'
+        with:
+          path: build/ccache
+          key: forge-apple-26-${{ github.sha }}
       - name: Build player
         run: bash Play/build.sh ${{ matrix.platform }}
       - name: Verify import, controls and return with simulator fixture
@@ -37,6 +64,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: matrix.platform == 'iphoneos'
         with:
-          name: XboxForge-Play
-          path: build/play-iphoneos/XboxForge-Play.ipa
+          name: XboxForge-NoJIT
+          path: build/play-iphoneos/XboxForge-NoJIT.ipa
           if-no-files-found: error

@@ -15,7 +15,7 @@ static BOOL active;
     NSCAssert([NSFileManager.defaultManager fileExistsAtPath:data.path],@"missing Library");
     observer=host;
 }
-+ (BOOL)needsJIT { return YES; }
++ (BOOL)needsJIT { return NO; }
 + (NSArray *)games {
     return item ? @[@{@"path":item,@"title":@"Simulator contract test",@"id":@"00000001",@"discs":@2}] : @[];
 }
