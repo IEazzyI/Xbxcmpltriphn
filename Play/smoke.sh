@@ -9,13 +9,16 @@ print(next(d["udid"] for k in sorted(devices,reverse=True) if "iOS-" in k and in
 xcrun simctl boot "$device"
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" build/play-iphonesimulator/Payload/XboxForgePlay.app
-xcrun simctl launch "$device" "$id" --test-library
+xcrun simctl launch --stdout="$PWD/build/launch-stdout.txt" --stderr="$PWD/build/launch-stderr.txt" "$device" "$id" --test-library
 dir=$(xcrun simctl get_app_container "$device" "$id" data)
 for i in {1..60}; do
     if [[ -f "$dir/Documents/play.txt" ]]; then break; fi
     sleep 1
 done
+cat "$dir/Documents/picker-steps.txt" || true
 if [[ ! -e "$dir/Documents/play.txt" ]]; then
+    tail -40 build/launch-stderr.txt || true
+    find "$dir/Documents" -type f | head -30 || true
     xcrun simctl spawn "$device" log show --last 2m --predicate 'process == "XboxForgePlay"' | tail -60 || true
     exit 1
 fi

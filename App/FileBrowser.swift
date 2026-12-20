@@ -38,10 +38,13 @@ final class XboxSource {
 }
 
 struct XboxFileBrowser: UIViewControllerRepresentable {
+    #if targetEnvironment(simulator) && FORGE_PLAY
+    @MainActor static weak var visiblePicker: UIDocumentPickerViewController?
+    #endif
     let mode: XboxPickerMode
     let complete: (XboxSource?) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(complete) }
+    func makeCoordinator() -> Coordinator { Coordinator(mode,complete) }
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
         // Open in place. Only the library makes a local copy of a multi-GB image.
@@ -49,7 +52,9 @@ struct XboxFileBrowser: UIViewControllerRepresentable {
         picker.delegate = context.coordinator
         picker.allowsMultipleSelection = false
         picker.shouldShowFileExtensions = true
-        picker.view.accessibilityIdentifier = "XboxPicker." + mode.rawValue
+        #if targetEnvironment(simulator) && FORGE_PLAY
+        Self.visiblePicker = picker
+        #endif
         return picker
     }
 
@@ -57,7 +62,11 @@ struct XboxFileBrowser: UIViewControllerRepresentable {
 
     @MainActor final class Coordinator: NSObject, UIDocumentPickerDelegate {
         private var completion: ((XboxSource?) -> Void)?
-        init(_ completion: @escaping (XboxSource?) -> Void) { self.completion = completion }
+        let mode: XboxPickerMode
+        init(_ mode: XboxPickerMode, _ completion: @escaping (XboxSource?) -> Void) {
+            self.mode = mode
+            self.completion = completion
+        }
 
         private func finish(_ source: XboxSource?) {
             let answer = completion

@@ -54,6 +54,7 @@ func runLocalPowerPC(_ program: Data, _ regs: inout [UInt64]) -> UInt32 {
     private var needsRefresh = false
     private var wasIdleDisabled = false
     @Published var picker: XboxPickerMode?
+    @Published private var activePicker: XboxPickerMode?
     private struct Selection {
         let source: XboxSource
         let folder: Bool
@@ -89,23 +90,25 @@ func runLocalPowerPC(_ program: Data, _ regs: inout [UInt64]) -> UInt32 {
     }
 
     var busy: Bool { scanning || transfer || sheet || running }
-    var disabled: Bool { !ready || busy || picker != nil || picked != nil }
+    var disabled: Bool { !ready || busy || activePicker != nil }
     var canChoose: Bool {
-        picker == nil && picked == nil && pendingImport == nil && !transfer && !sheet && !running
+        activePicker == nil && pendingImport == nil && !transfer && !sheet && !running
     }
     func choose(_ mode: XboxPickerMode) {
         guard canChoose else { return }
         error = nil
+        activePicker = mode
         picker = mode
     }
     func selected(_ source: XboxSource?, mode: XboxPickerMode) {
-        guard picker == mode else { return }
+        guard activePicker == mode else { return }
         if let source {
             picked = Selection(source:source,folder:mode == .gameFolder)
         }
         picker = nil
     }
     func pickerDismissed() {
+        activePicker = nil
         guard let selection = picked else { return }
         picked = nil
         record(selection.folder ? "Выбрана папка игры" : "Выбран файл игры")
@@ -369,7 +372,7 @@ struct PlayHome: View {
         #if targetEnvironment(simulator)
         .task {
             if CommandLine.arguments.contains("--test-library") {
-                await testPlayer(library)
+                await Task { @MainActor in await testPlayer(library) }.value
             }
         }
         #endif

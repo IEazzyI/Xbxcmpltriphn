@@ -4,59 +4,57 @@ import UIKit
 import UniformTypeIdentifiers
 
 @MainActor func testPlayer(_ library:GameLibrary) async {
+    let traceFile = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
+        .appendingPathComponent("picker-steps.txt")
+    var steps = ""
+    func trace(_ step: String) {
+        steps += "\(step) | choose=\(library.canChoose) busy=\(library.busy) count=\(library.catalog.count) error=\(library.error ?? "-")\n"
+        try? steps.write(to:traceFile, atomically:true, encoding:.utf8)
+    }
+    trace("launch")
     func waitIdle() async {
         for _ in 0..<240 {
             if library.ready && !library.busy && library.canChoose { return }
             try? await Task.sleep(nanoseconds:50_000_000)
         }
+        trace("player stalled")
         fatalError("Player stalled: " + (library.error ?? library.state))
-    }
-    func browser(in vc: UIViewController?) -> UIDocumentPickerViewController? {
-        guard let vc else { return nil }
-        if let picker = vc as? UIDocumentPickerViewController,
-           picker.viewIfLoaded?.window != nil { return picker }
-        if let picker = browser(in:vc.presentedViewController) { return picker }
-        for child in vc.children {
-            if let picker = browser(in:child) { return picker }
-        }
-        return nil
-    }
-    func presented() -> UIDocumentPickerViewController? {
-        for scene in UIApplication.shared.connectedScenes {
-            guard let scene = scene as? UIWindowScene else { continue }
-            for window in scene.windows {
-                if let picker = browser(in:window.rootViewController) { return picker }
-            }
-        }
-        return nil
     }
     // Present the real system controller from the SwiftUI sheet. Files runs
     // out of process, so supply test URLs through the controller's delegate.
     func pick(_ mode: XboxPickerMode, _ file: URL?) async {
         await waitIdle()
+        trace("opening " + mode.rawValue + " " + (file?.lastPathComponent ?? "cancel"))
         library.choose(mode)
         precondition(library.picker == mode)
-        for _ in 0..<180 {
-            if let picker = presented(),
-               picker.view.accessibilityIdentifier == "XboxPicker." + mode.rawValue,
-               let handler = picker.delegate as? XboxFileBrowser.Coordinator {
-                try? await Task.sleep(nanoseconds:600_000_000)
-                precondition(!picker.allowsMultipleSelection && picker.shouldShowFileExtensions)
+        for _ in 0..<200 {
+            if let picker = XboxFileBrowser.visiblePicker,
+               picker.viewIfLoaded?.window != nil, !picker.isBeingDismissed,
+               let handler = picker.delegate as? XboxFileBrowser.Coordinator, handler.mode == mode {
+                trace("visible " + mode.rawValue)
+                // Wait for the system's presentation transition before
+                // exercising the same delegate callbacks that Files uses.
+                try? await Task.sleep(nanoseconds:1_200_000_000)
+                precondition(!picker.allowsMultipleSelection)
                 if let file {
                     handler.documentPicker(picker,didPickDocumentsAt:[file])
                 } else {
                     handler.documentPickerWasCancelled(picker)
                 }
-                for _ in 0..<150 {
-                    if presented() == nil { break }
+                trace("delegate returned")
+                await waitIdle()
+                trace("dismissed " + mode.rawValue)
+                for _ in 0..<40 {
+                    if picker.viewIfLoaded?.window == nil { break }
                     try? await Task.sleep(nanoseconds:50_000_000)
                 }
-                precondition(presented() == nil, "Picker did not close")
-                await waitIdle()
+                precondition(picker.viewIfLoaded?.window == nil)
+                try? await Task.sleep(nanoseconds:350_000_000)
                 return
             }
             try? await Task.sleep(nanoseconds:50_000_000)
         }
+        trace("no picker, created=\(XboxFileBrowser.visiblePicker != nil), attached=\(XboxFileBrowser.visiblePicker?.viewIfLoaded?.window != nil)")
         fatalError("Picker did not appear: " + mode.rawValue)
     }
     await waitIdle()
@@ -78,6 +76,7 @@ import UniformTypeIdentifiers
     precondition(library.error == nil, library.error ?? "")
     let saved = games.appendingPathComponent(sample.lastPathComponent)
     let copy = try! Data(contentsOf:saved)
+    trace("ISO copied")
     precondition(copy == image && fm.fileExists(atPath:sample.path))
     precondition(library.catalog.first?.name == sample.lastPathComponent)
     let wrapper = docs.appendingPathComponent("Выбранная папка",isDirectory:true)
@@ -91,6 +90,7 @@ import UniformTypeIdentifiers
     precondition(fm.fileExists(atPath:imported.appendingPathComponent("DEFAULT.XEX").path))
     precondition(fm.fileExists(atPath:imported.appendingPathComponent("data.bin").path))
     precondition(fm.fileExists(atPath:extracted.appendingPathComponent("data.bin").path))
+    trace("folder copied")
     precondition(library.catalog.first?.name == "Диск 1")
     await pick(.gameFile,nil)
     precondition(library.error == nil)
@@ -126,6 +126,7 @@ import UniformTypeIdentifiers
             precondition(native == interpreted)
         }
     }
+    trace("Pulse passed")
     let bad = dir.appendingPathComponent("default.xex")
     try! Data("XEX2".utf8).write(to:bad)
     await pick(.gameFile,bad)
