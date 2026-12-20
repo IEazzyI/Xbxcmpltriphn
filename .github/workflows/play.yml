@@ -58,7 +58,7 @@ jobs:
           key: forge-apple-26-${{ github.sha }}
       - name: Build player
         run: bash Play/build.sh ${{ matrix.platform }}
-      - name: Verify import, controls and return with simulator fixture
+      - name: Verify local games, controls and return with simulator fixture
         if: matrix.platform == 'iphonesimulator'
         run: bash Play/smoke.sh
       - uses: actions/upload-artifact@v4

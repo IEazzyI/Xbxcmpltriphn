@@ -15,7 +15,7 @@ mkdir "$app"
 python3 Play/dependencies.py header
 cc=(xcrun --sdk "$platform" clang -target "$target" -isysroot "$sdk")
 swift=(xcrun --sdk "$platform" swiftc -parse-as-library -target "$target" -sdk "$sdk")
-player_sources=(Play/Library.swift)
+player_sources=(Play/Library.swift Play/LocalFiles.swift)
 if [[ "$platform" == iphoneos ]]; then
     python3 Play/dependencies.py stage "$app"
 else

@@ -59,6 +59,22 @@ edit(backend/"null_backend.cc",
 (backend/"jit_memory_ios.cc").write_text("")
 
 ios = xe/"ui/ios"
+# Xenith redirects NSSearchPathForDirectoriesInDomains into Documents/Xbox 360.
+# Keep that sandbox for engine files, saves and the old games directory. Use
+# NSFileManager to expand only the game scan to the real, Files-visible root.
+edit(ios/"launcher/ios_game_library_store.mm",
+     ("  const std::filesystem::path documents_root = xe_get_ios_documents_path();",
+      "  NSURL* host_docs = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory\n"
+      "                                                     inDomains:NSUserDomainMask].firstObject;\n"
+      "  const std::filesystem::path documents_root = host_docs.fileSystemRepresentation ?\n"
+      "      std::filesystem::path(host_docs.fileSystemRepresentation) : xe_get_ios_documents_path();"),
+     ("  NSArray<NSDictionary*>* external_records = ExternalLibraryLocationRecords();",
+      "  NSArray<NSDictionary*>* external_records = @[];"),
+     ("      const auto filename_lower = ToLowerAsciiCopy(filename);\n      if (entry.is_directory(ec)) {",
+      "      const auto filename_lower = ToLowerAsciiCopy(filename);\n"
+      "      if (entry.is_symlink(ec) || (!filename.empty() && filename.front() == '.')) {\n"
+      "        it.disable_recursion_pending();\n"
+      "      } else if (entry.is_directory(ec)) {"))
 edit(xe/"kernel/xboxkrnl/xboxkrnl_usermode.cc",
      ("  auto function =\n      context->processor->backend()->code_cache()->LookupFunction(ex->pc());",
       "  auto cache = context->processor->backend()->code_cache();\n"

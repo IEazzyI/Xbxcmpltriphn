@@ -13,8 +13,6 @@ uint32_t forge_interpret(const uint8_t *code, uint32_t length, uint64_t *registe
 @property(nonatomic,readonly) UIInterfaceOrientationMask mask;
 - (nullable NSString *)connect;
 - (void)refresh:(void (^)(void))completion NS_SWIFT_NAME(scan(_:));
-- (void)importURL:(NSURL *)url folder:(BOOL)expectFolder progress:(void (^)(double))progress
-       completion:(void (^)(NSString * _Nullable))completion NS_SWIFT_NAME(add(_:folder:progress:completion:));
 - (BOOL)startPath:(NSString *)path NS_SWIFT_NAME(start(_:));
 - (void)stop;
 - (void)settingsForPath:(nullable NSString *)path

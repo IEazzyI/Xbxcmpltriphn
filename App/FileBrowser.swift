@@ -1,28 +1,9 @@
+#if !FORGE_PLAY
+// Only the standalone compiler opens external files.
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-// Each presentation gets a new controller. A previously opened file dialog
-// cannot leave the folder dialog with a file-only content filter, or vice versa.
-enum XboxPickerMode: String {
-    case gameFile, gameFolder, compiler
-
-    var types: [UTType] {
-        if self == .gameFolder { return [.folder] }
-        // File Providers can label the same ISO as a disk image, generic
-        // data, or a dynamic UTI. Validate what was picked after opening.
-        var types: [UTType] = [.data, .diskImage]
-        let suffixes = self == .compiler ? ["iso","xex","ppc"] : ["iso","xex","zar"]
-        for ext in suffixes {
-            if let type = UTType(filenameExtension:ext), !types.contains(type) {
-                types.append(type)
-            }
-        }
-        return types
-    }
-}
-
-// Keep the URL granted by Files alive across picker dismissal and a queued scan.
 final class XboxSource {
     let url: URL
     private let scoped: Bool
@@ -59,13 +40,14 @@ struct XboxBrowserAnchor: UIViewRepresentable {
     private(set) var current: UIDocumentPickerViewController?
     private var completion: ((Answer) -> Void)?
 
-    func present(_ mode: XboxPickerMode, complete: @escaping (Answer) -> Void) {
+    func present(complete: @escaping (Answer) -> Void) {
         guard let presenter = anchor?.window?.rootViewController,
               presenter.presentedViewController == nil else {
             complete(.unavailable)
             return
         }
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes:mode.types, asCopy:false)
+        let types = [UTType.data, .diskImage] + ["iso","xex","ppc"].compactMap { UTType(filenameExtension:$0) }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes:types,asCopy:false)
         picker.delegate = self
         picker.allowsMultipleSelection = false
         picker.shouldShowFileExtensions = true
@@ -105,3 +87,4 @@ struct XboxBrowserAnchor: UIViewRepresentable {
         completion?(.cancelled)
     }
 }
+#endif

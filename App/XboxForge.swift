@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 @main struct XboxForge: App {
     #if FORGE_PLAY
@@ -10,7 +9,9 @@ import UniformTypeIdentifiers
     #endif
 }
 struct ContentView: View {
+    #if !FORGE_PLAY
     @StateObject private var browser = XboxFileBrowser()
+    #endif
     @State private var busy = false
     @State private var result = ForgeResult(log:"Выберите файл для анализа.")
     @MainActor private func compile(_ input: Data, name: String) {
@@ -39,9 +40,17 @@ struct ContentView: View {
                         Label("Собрать тест функций",systemImage:"function")
                     }.disabled(busy)
                     Text("В PPC Lab введи 0 в r3 и нажми «Выполнить ARM64». После вызова функции и 10 повторов в r3 будет 55 (0x37).").font(.footnote)
+                    #if FORGE_PLAY
+                    NavigationLink {
+                        LocalCompilerFiles { file in analyze(file) }
+                    } label: {
+                        Label("Файлы XboxForge",systemImage:"folder")
+                    }.disabled(busy)
+                    #else
                     Button { openCompilerFile() } label: {
                         Label("Выбрать ISO, XEX или PPC",systemImage:"folder")
                     }.disabled(busy)
+                    #endif
                     if busy { ProgressView("Чтение и компиляция…") }
                     if let ipa = result.ipa {
                         ShareLink(item:ipa) { Label("Сохранить " + ipa.lastPathComponent,systemImage:"shippingbox.fill") }
@@ -77,25 +86,31 @@ struct ContentView: View {
             }
         }
         #endif
+        #if !FORGE_PLAY
         .background(XboxBrowserAnchor(browser:browser))
+        #endif
     }
+    #if !FORGE_PLAY
     private func openCompilerFile() {
-        browser.present(.compiler) { answer in
+        browser.present { answer in
             switch answer {
             case .cancelled: break
             case .unavailable: result = ForgeResult(log:"Не удалось открыть «Файлы». Повторите выбор.")
-            case .picked(let source):
-                busy = true
-                result = ForgeResult(log:"Открытие файла…")
-                Task { @MainActor in
-                    defer { busy = false }
-                    do {
-                        result = try await Task.detached(priority:.userInitiated) {
-                            try withExtendedLifetime(source) { try ForgeResult.build(source.url) }
-                        }.value
-                    } catch { result = ForgeResult(log:error.localizedDescription) }
-                }
+            case .picked(let source): analyze(source.url,keeping:source)
             }
+        }
+    }
+    #endif
+    private func analyze(_ file: URL, keeping lease: AnyObject? = nil) {
+        busy = true
+        result = ForgeResult(log:"Открытие файла…")
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                result = try await Task.detached(priority:.userInitiated) {
+                    try withExtendedLifetime(lease) { try ForgeResult.build(file) }
+                }.value
+            } catch { result = ForgeResult(log:error.localizedDescription) }
         }
     }
 }
