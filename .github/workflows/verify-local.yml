@@ -1,0 +1,74 @@
+name: Verify local games on iPhone
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'LocalTests/**'
+      - '.github/workflows/verify-local.yml'
+permissions:
+  contents: read
+jobs:
+  files:
+    runs-on: macos-15
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build simulator player
+        run: |
+          set -euo pipefail
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          export DEVELOPER_DIR=$XCODE/Contents/Developer
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c '
+          import json,sys
+          devices=json.load(sys.stdin)["devices"]
+          print(next(d["udid"] for k in sorted(devices,reverse=True) if "iOS-" in k and int(k.split("iOS-")[1].split("-")[0])>=26 for d in devices[k] if d["name"].startswith("iPhone")))')
+          echo "DEVICE=$DEVICE" >> "$GITHUB_ENV"
+          bash Play/build.sh iphonesimulator
+          xcrun simctl boot "$DEVICE"
+      - name: Check startup, foreground discovery and file identity
+        run: |
+          set -euo pipefail
+          command -v xcodegen || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl install "$DEVICE" build/play-iphonesimulator/Payload/XboxForgePlay.app
+          DATA=$(xcrun simctl get_app_container "$DEVICE" com.xboxforge.play data)
+          DOCS="$DATA/Documents"
+          python3 - "$DOCS/DirectDisc.iso" <<'PY'
+          import pathlib,sys
+          pathlib.Path(sys.argv[1]).write_bytes(bytes(65536) + b'MICROSOFT*XBOX*MEDIA')
+          PY
+          ORIGINAL=$(stat -f "%i" "$DOCS/DirectDisc.iso")
+          cd LocalTests
+          xcodegen generate
+          (
+            for i in {1..900}; do
+              helper=$(xcrun simctl get_app_container "$DEVICE" com.xboxforge.tests.transfer data 2>/dev/null || true)
+              if [[ -n "$helper" && -f "$helper/Documents/ready" ]]; then
+                mkdir -p "$DOCS/TestFolder"
+                cp "$DOCS/DirectDisc.iso" "$DOCS/TestFolder/FolderDisc.iso"
+                printf 'note' > "$DOCS/TestFolder/Notes.txt"
+                touch "$helper/Documents/done"
+                exit 0
+              fi
+              sleep 1
+            done
+            exit 1
+          ) &
+          transfer=$!
+          if ! xcodebuild -project LocalCheck.xcodeproj -scheme CheckLocal -destination "platform=iOS Simulator,id=$DEVICE" \
+            -resultBundlePath Local.xcresult -parallel-testing-enabled NO test >ui.log 2>&1; then
+            kill "$transfer" 2>/dev/null || true
+            tail -200 ui.log | cut -c1-650
+            xcrun xcresulttool get test-results summary --path Local.xcresult || true
+            exit 1
+          fi
+          wait "$transfer"
+          grep -E 'Local PASS|TEST SUCCEEDED' ui.log || true
+          test "$ORIGINAL" = "$(stat -f "%i" "$DOCS/DirectDisc.iso")"
+          test -f "$DOCS/TestFolder/FolderDisc.iso"
+          test -f "$DOCS/TestFolder/Notes.txt"
+          test "$(find "$DOCS" -iname '*.iso' | wc -l)" -eq 2
+          echo "PASS: local ISO files remain in their original locations"

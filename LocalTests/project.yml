@@ -1,4 +1,4 @@
-name: PickerCheck
+name: LocalCheck
 options:
   bundleIdPrefix: com.xboxforge.tests
   deploymentTarget:
@@ -9,34 +9,29 @@ settings:
     TARGETED_DEVICE_FAMILY: '1'
     GENERATE_INFOPLIST_FILE: YES
 targets:
-  PickerSource:
+  TransferHelper:
     type: application
     platform: iOS
     sources: [Source]
-    info:
-      path: PickerSource.plist
-      properties:
-        UIFileSharingEnabled: true
-        LSSupportsOpeningDocumentsInPlace: true
-        CFBundleDisplayName: PickerSource
     settings:
       base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.xboxforge.tests.transfer
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
-  PickerUI:
+  LocalUI:
     type: bundle.ui-testing
     platform: iOS
     sources: [UI]
     dependencies:
-      - target: PickerSource
+      - target: TransferHelper
     settings:
       base:
-        TEST_TARGET_NAME: PickerSource
+        TEST_TARGET_NAME: TransferHelper
 schemes:
-  CheckPicker:
+  CheckLocal:
     build:
       targets:
-        PickerSource: all
-        PickerUI: [test]
+        TransferHelper: all
+        LocalUI: [test]
     test:
-      targets: [PickerUI]
+      targets: [LocalUI]
