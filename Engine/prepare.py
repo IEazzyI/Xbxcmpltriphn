@@ -92,13 +92,14 @@ edit(ios/"settings/ios_settings_hub_view_controller.mm",
 view = ios/"app/ios_main_view_controller.mm"
 edit(view,
      ("    X360UpdateShortcutParameters();", ""),
-     ("- (void)setupLauncherOverlay {", "- (void)evaluateAutomaticJITIfNeeded {}\n\n- (void)setupLauncherOverlay {"),
      (("- (void)presentJITRequiredAlertForLaunchPath:", "- (void)updateMemoryEntitlementStatusUI;"), ""),
      (("- (BOOL)requestStikDebugJITHandoffForPendingLaunchPath:", "- (void)setTouchLayoutEditModeActive:"), ""),
      ("- (void)scheduleNextJITPoll;\n",""),
      (("  // Start polling for JIT.", "  [self startJITPoll];"), ""),
      (("  if (!self.gameRunning) {\n    [self noteJITTurnedOff];", "  if (!self.gameRunning && self.launcherOverlayView.hidden"), ""),
      (("// JIT polling --", "- (void)setupLauncherOverlay {"), ""),
+     # Keep the delegate entry point declared by XeniaViewController.
+     ("- (void)setupLauncherOverlay {", "- (void)evaluateAutomaticJITIfNeeded {}\n\n- (void)setupLauncherOverlay {"),
      (("  self.launcherOverlayView.openStikDebugHandler = ^{", "  };"), "  self.launcherOverlayView.openStikDebugHandler = ^{\n"),
      (("- (void)updateJITStatusIndicator {", "- (void)updateMemoryEntitlementStatusUI {"), ""),
      (("- (void)presentJITRequiredAlertForLaunchPath:", "- (void)presentMemoryEntitlementWarningForLaunchPath:"), ""),
@@ -110,6 +111,7 @@ edit(view,
      ("  [self updateJITStatusIndicator];", ""),
      ("  [self updateJITAvailabilityUI];", ""),
      ("  [self evaluateAutomaticJITIfNeeded];", ""))
+assert view.read_text().count("- (void)evaluateAutomaticJITIfNeeded {}") == 1
 assert not re.search(r"X360DeviceSetup |X360JITIsUsable|IOSJitMemory::|requestAutomaticJIT", view.read_text())
 
 # Build a separate copy of the host adapter, leaving the vendor checkout intact.
