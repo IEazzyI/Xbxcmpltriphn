@@ -48,54 +48,135 @@
 - (void)refresh:(void (^)(void))done {
     if (self.part) [self.part refreshGames:done]; else done();
 }
-- (void)importURL:(NSURL *)url progress:(void (^)(double))progress
+// Use the original scoped URL, including when the chosen item is an iCloud
+// placeholder. Only narrow a folder to an unambiguous game inside it.
+static NSString *Canonical(NSURL *url) {
+    return url.URLByResolvingSymlinksInPath.standardizedURL.path;
+}
+static BOOL Contains(NSString *parent, NSString *item) {
+    return [parent isEqualToString:item] || [item hasPrefix:[parent stringByAppendingString:@"/"]];
+}
+
+static NSURL *GameFolderSearch(NSURL *folder, NSString **problem) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSURL *docs = [fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    NSString *library = Canonical([docs URLByAppendingPathComponent:@"Xbox 360/games" isDirectory:YES]);
+    NSString *selected = Canonical(folder);
+    if (Contains(selected,library)) {
+        *problem = @"Выберите отдельную папку игры. В этой папке находится сама библиотека XboxForge.";
+        return nil;
+    }
+    if (Contains(library,selected)) {
+        *problem = @"Эта папка уже в библиотеке. Нажмите «Обновить».";
+        return nil;
+    }
+    for (NSUInteger level=0; level<4; ++level) {
+        NSError *error = nil;
+        NSArray<NSURL *> *children = [fm contentsOfDirectoryAtURL:folder
+            includingPropertiesForKeys:@[NSURLIsDirectoryKey,NSURLIsSymbolicLinkKey]
+            options:NSDirectoryEnumerationSkipsHiddenFiles error:&error];
+        if (!children) {
+            *problem = [@"Не удалось прочитать папку. " stringByAppendingString:error.localizedDescription ?: @""];
+            return nil;
+        }
+        NSMutableArray<NSURL *> *dirs = [NSMutableArray array];
+        NSMutableArray<NSURL *> *images = [NSMutableArray array];
+        NSMutableSet<NSString *> *containers = [NSMutableSet set];
+        NSMutableSet<NSString *> *sidecars = [NSMutableSet set];
+        for (NSURL *child in children) {
+            NSNumber *directory = nil, *link = nil;
+            if (![child getResourceValue:&link forKey:NSURLIsSymbolicLinkKey error:nil] || link.boolValue ||
+                ![child getResourceValue:&directory forKey:NSURLIsDirectoryKey error:nil]) continue;
+            NSString *name = child.lastPathComponent.lowercaseString;
+            if (directory.boolValue) {
+                if ([name.pathExtension isEqualToString:@"data"]) {
+                    [sidecars addObject:name.stringByDeletingPathExtension];
+                } else {
+                    [dirs addObject:child];
+                }
+            } else {
+                if ([name isEqualToString:@"default.xex"]) return folder;
+                if ([name.pathExtension isEqualToString:@"iso"] || [name.pathExtension isEqualToString:@"zar"])
+                    [images addObject:child];
+                [containers addObject:name];
+            }
+        }
+        if ([containers intersectsSet:sidecars]) return folder;
+        if (images.count == 1) return images.firstObject;
+        if (images.count > 1) {
+            *problem = @"В папке несколько образов. Выберите нужный через «Выбрать ISO или файл игры».";
+            return nil;
+        }
+        if (dirs.count != 1 || !Contains(selected,Canonical(dirs.firstObject))) break;
+        folder = dirs.firstObject;
+    }
+    *problem = @"Папка игры не найдена. Откройте папку, где лежит default.xex или пакет GOD с каталогом .data, и нажмите «Открыть».";
+    return nil;
+}
+
+- (NSURL *)checkedSource:(NSURL *)url folder:(BOOL)expectFolder failure:(NSString **)problem {
+    BOOL directory = NO;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    if (![fm fileExistsAtPath:url.path isDirectory:&directory]) {
+        *problem = @"Нет доступа к выбранному объекту. Скачайте его на iPhone и выберите ещё раз.";
+        return nil;
+    }
+    if (directory != expectFolder) {
+        *problem = directory ? @"Для папки используйте «Выбрать папку игры»." : @"Выберите папку целиком.";
+        return nil;
+    }
+    if (directory) {
+        url = GameFolderSearch(url,problem);
+        if (!url) return nil;
+    } else if ([url.lastPathComponent.lowercaseString isEqualToString:@"default.xex"]) {
+        *problem = @"Выберите папку игры целиком. Рядом с default.xex должны быть данные игры.";
+        return nil;
+    }
+    if (![self.part takesFile:url]) {
+        *problem = [url.pathExtension.lowercaseString isEqualToString:@"iso"]
+            ? @"Не удалось прочитать раздел Xbox в ISO. Проверьте, что образ скачан полностью и относится к Xbox 360."
+            : @"Формат не распознан. Выберите ISO для Xbox 360, ZAR, пакет или папку с игрой.";
+        return nil;
+    }
+    return url;
+}
+
+- (void)importURL:(NSURL *)url folder:(BOOL)expectFolder progress:(void (^)(double))progress
        completion:(void (^)(NSString *))completion {
     if (!self.part || !url.isFileURL || self.active) {
         completion(@"Импорт сейчас недоступен.");
         return;
     }
-    // Keep the security scope until the asynchronous copy has actually ended.
-    BOOL scoped = [url startAccessingSecurityScopedResource];
-    void (^finish)(NSString *) = ^(NSString *problem) {
-        if (scoped) [url stopAccessingSecurityScopedResource];
-        completion(problem);
-    };
+    // XboxSource holds the security scope until the transfer completion.
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
-        BOOL folder = NO;
-        NSFileManager *fm = NSFileManager.defaultManager;
-        NSString *failure = nil;
-        if (![fm fileExistsAtPath:url.path isDirectory:&folder])
-            failure = @"Файл недоступен. Скачайте его на устройство.";
-        else if (!folder && [url.lastPathComponent.lowercaseString isEqualToString:@"default.xex"])
-            failure = @"Выберите папку игры целиком. Рядом с default.xex должны быть данные игры.";
-        else if (folder) {
-            // Do not recursively import the app's own Documents folder, shared
-            // directories or a parent of the destination.
-            NSString *source = url.URLByResolvingSymlinksInPath.standardizedURL.path;
-            NSString *docs = [fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject
-                .URLByResolvingSymlinksInPath.standardizedURL.path;
-            NSString *s = [source stringByAppendingString:@"/"];
-            NSString *d = [docs stringByAppendingString:@"/"];
-            if ([d hasPrefix:s] || [s hasPrefix:d]) {
-                failure = @"Папку внутри XboxForge добавлять повторно не нужно. Обновите библиотеку.";
-            } else {
-                NSArray<NSString *> *files = [fm contentsOfDirectoryAtPath:source error:nil];
-                BOOL found = NO;
-                for (NSString *item in files) {
-                    if ([item.lowercaseString isEqualToString:@"default.xex"] ||
-                        [item.pathExtension.lowercaseString isEqualToString:@"data"]) {
-                        found = YES;
-                        break;
+        NSFileCoordinator *reader = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+        NSError *coordinationError = nil;
+        __block NSString *failure = nil;
+        __block NSURL *source = nil;
+        // Materialize provider files before Xenith checks the disc signature.
+        // The transfer has its own coordinated read. Never nest the two.
+        [reader coordinateReadingItemAtURL:url options:NSFileCoordinatorReadingWithoutChanges
+            error:&coordinationError byAccessor:^(NSURL *readURL) {
+                NSString *reason = nil;
+                NSURL *resolved = [self checkedSource:readURL folder:expectFolder failure:&reason];
+                failure = reason;
+                if (resolved) {
+                    // Keep the original security-scoped path when the provider
+                    // returned a temporary path valid only inside its accessor.
+                    source = url;
+                    if (expectFolder && ![resolved.path isEqualToString:readURL.path]) {
+                        NSUInteger prefix = readURL.pathComponents.count;
+                        for (NSUInteger i=prefix; i<resolved.pathComponents.count; ++i)
+                            source = [source URLByAppendingPathComponent:resolved.pathComponents[i]];
                     }
                 }
-                if (!found) failure = @"Выберите одну папку с default.xex или пакетом GOD и его папкой .data.";
-            }
+            }];
+        if (!source && !failure) {
+            failure = coordinationError.localizedDescription ?: @"Файлы не предоставили доступ к игре.";
         }
-        if (!failure && ![self.part takesFile:url])
-            failure = @"Формат не распознан. Выберите ISO для Xbox 360, ZAR, пакет или папку с игрой.";
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (failure) finish(failure);
-            else [self.part addFile:url progress:progress done:finish];
+            if (!source) completion(failure);
+            else [self.part addFile:source progress:progress done:completion];
         });
     });
 }

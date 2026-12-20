@@ -53,7 +53,14 @@ func runLocalPowerPC(_ program: Data, _ regs: inout [UInt64]) -> UInt32 {
     private var sheet = false
     private var needsRefresh = false
     private var wasIdleDisabled = false
-    private var pendingImport: URL?
+    @Published var picker: XboxPickerMode?
+    private struct Selection {
+        let source: XboxSource
+        let folder: Bool
+    }
+    private var picked: Selection?
+    private var pendingImport: Selection?
+    private var activeImport: Selection?
     private let lastAttemptKey = "XboxForge.Play.lastAttempt"
 
     // Remember only coarse launch stages. If iOS terminates the process, the
@@ -82,7 +89,29 @@ func runLocalPowerPC(_ program: Data, _ regs: inout [UInt64]) -> UInt32 {
     }
 
     var busy: Bool { scanning || transfer || sheet || running }
-    var disabled: Bool { !ready || busy }
+    var disabled: Bool { !ready || busy || picker != nil || picked != nil }
+    var canChoose: Bool {
+        picker == nil && picked == nil && pendingImport == nil && !transfer && !sheet && !running
+    }
+    func choose(_ mode: XboxPickerMode) {
+        guard canChoose else { return }
+        error = nil
+        picker = mode
+    }
+    func selected(_ source: XboxSource?, mode: XboxPickerMode) {
+        guard picker == mode else { return }
+        if let source {
+            picked = Selection(source:source,folder:mode == .gameFolder)
+        }
+        picker = nil
+    }
+    func pickerDismissed() {
+        guard let selection = picked else { return }
+        picked = nil
+        record(selection.folder ? "Выбрана папка игры" : "Выбран файл игры")
+        if !ready, let engine { connect(engine) }
+        enqueue(selection)
+    }
     var canStop: Bool { running && engine?.active == true }
 
     private func record(_ line: String) {
@@ -171,24 +200,30 @@ func runLocalPowerPC(_ program: Data, _ regs: inout [UInt64]) -> UInt32 {
             error = "Новой игры в библиотеке нет. Проверьте, не добавлена ли она уже, и убедитесь, что файлы полные."
         }
         record("В библиотеке • \(paths.count)")
-        if let url = pendingImport {
+        if let selection = pendingImport {
             pendingImport = nil
-            add(url)
+            enqueue(selection)
         } else if needsRefresh { refresh() }
     }
-    func add(_ url: URL) {
+    private func enqueue(_ selection: Selection) {
         if scanning {
-            pendingImport = url
+            pendingImport = selection
+            state = "Ожидание завершения поиска…"
             return
         }
-        guard let core = engine, !disabled else { return }
+        guard let core = engine, ready, !busy else {
+            if error == nil { error = "Импорт недоступен. Проверьте подключение модуля Xbox 360 в журнале." }
+            return
+        }
+        activeImport = selection
         transfer = true
-        state = "Копирование игры…"
+        state = "Проверка файлов…"
         wasIdleDisabled = UIApplication.shared.isIdleTimerDisabled
         UIApplication.shared.isIdleTimerDisabled = true
         let oldPaths = Set(catalog.map(\.id))
-        core.add(url,progress:{ [weak self] fraction in
+        core.add(selection.source.url,folder:selection.folder,progress:{ [weak self] fraction in
             guard let self, self.transfer, fraction.isFinite else { return }
+            if self.progress == nil { self.state = "Копирование игры…" }
             let next = min(1,max(0,fraction))
             if next-(self.progress ?? -1) >= 0.005 || next==1 { self.progress = next }
         },completion:{ [weak self] problem in
@@ -199,6 +234,7 @@ func runLocalPowerPC(_ program: Data, _ regs: inout [UInt64]) -> UInt32 {
         UIApplication.shared.isIdleTimerDisabled = wasIdleDisabled
         progress = nil
         transfer = false
+        activeImport = nil
         if let problem {
             error = problem
             record(problem)
@@ -233,8 +269,6 @@ func runLocalPowerPC(_ program: Data, _ regs: inout [UInt64]) -> UInt32 {
 struct PlayHome: View {
     let engine: XFEngine
     @StateObject private var library = GameLibrary()
-    @State private var picking = false
-    @State private var folder = false
     @State private var pulse = false
     @Environment(\.scenePhase) private var phase
 
@@ -243,16 +277,12 @@ struct PlayHome: View {
             NavigationStack {
                 List {
                     Section {
-                        Menu {
-                            Button("Образ ISO, ZAR или файл игры",systemImage:"opticaldisc") {
-                                folder = false; picking = true
-                            }
-                            Button("Папка игры",systemImage:"folder") {
-                                folder = true; picking = true
-                            }
-                        } label: {
-                            Label("Добавить игру",systemImage:"plus.circle.fill").font(.headline)
-                        }.disabled(library.disabled)
+                        Button { library.choose(.gameFile) } label: {
+                            Label("Выбрать ISO или файл игры",systemImage:"opticaldisc")
+                        }.accessibilityIdentifier("choose-game-file").disabled(!library.canChoose)
+                        Button { library.choose(.gameFolder) } label: {
+                            Label("Выбрать папку игры",systemImage:"folder")
+                        }.accessibilityIdentifier("choose-game-folder").disabled(!library.canChoose)
                         Button { library.settings() } label: {
                             Label("Настройки XeniOS",systemImage:"slider.horizontal.3")
                         }.disabled(library.disabled)
@@ -275,7 +305,7 @@ struct PlayHome: View {
                     }
                     Section("Xbox 360") {
                         if library.catalog.isEmpty && !library.busy {
-                            Text("Добавьте свой образ ISO или папку целиком вместе с default.xex. Для копии понадобится свободное место размером с игру.")
+                            Text("Для образа выберите файл .iso. Для распакованной игры откройте папку с default.xex и нажмите «Открыть». Понадобится место для копии игры.")
                                 .foregroundStyle(.secondary).font(.subheadline)
                         }
                         ForEach(library.catalog) { disc in
@@ -319,12 +349,11 @@ struct PlayHome: View {
         .tint(.green)
         .onAppear { library.connect(engine) }
         .onChange(of: phase) { _, newValue in
-            if newValue == .active && !library.disabled && !picking && !pulse { library.refresh() }
+            if newValue == .active && !library.disabled && library.canChoose && !pulse { library.refresh() }
         }
-        .fileImporter(isPresented:$picking,allowedContentTypes:folder ? [.folder] : [.data]) { result in
-            switch result {
-            case .success(let url): library.add(url)
-            case .failure(let error): library.error = error.localizedDescription
+        .sheet(item:$library.picker,onDismiss:library.pickerDismissed) { mode in
+            XboxFileBrowser(mode:mode) { source in
+                library.selected(source,mode:mode)
             }
         }
         .fullScreenCover(isPresented:$pulse) {

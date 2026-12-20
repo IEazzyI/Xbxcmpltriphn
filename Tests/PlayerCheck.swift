@@ -1,28 +1,100 @@
 #if targetEnvironment(simulator) && FORGE_PLAY
 import Foundation
 import UIKit
+import UniformTypeIdentifiers
 
 @MainActor func testPlayer(_ library:GameLibrary) async {
     func waitIdle() async {
-        for _ in 0..<200 {
-            if library.ready && !library.busy { return }
+        for _ in 0..<240 {
+            if library.ready && !library.busy && library.canChoose { return }
             try? await Task.sleep(nanoseconds:50_000_000)
         }
         fatalError("Player stalled: " + (library.error ?? library.state))
     }
+    func browser(in vc: UIViewController?) -> UIDocumentPickerViewController? {
+        guard let vc else { return nil }
+        if let picker = vc as? UIDocumentPickerViewController,
+           picker.viewIfLoaded?.window != nil { return picker }
+        if let picker = browser(in:vc.presentedViewController) { return picker }
+        for child in vc.children {
+            if let picker = browser(in:child) { return picker }
+        }
+        return nil
+    }
+    func presented() -> UIDocumentPickerViewController? {
+        for scene in UIApplication.shared.connectedScenes {
+            guard let scene = scene as? UIWindowScene else { continue }
+            for window in scene.windows {
+                if let picker = browser(in:window.rootViewController) { return picker }
+            }
+        }
+        return nil
+    }
+    // Present the real system controller from the SwiftUI sheet. Files runs
+    // out of process, so supply test URLs through the controller's delegate.
+    func pick(_ mode: XboxPickerMode, _ file: URL?) async {
+        await waitIdle()
+        library.choose(mode)
+        precondition(library.picker == mode)
+        for _ in 0..<180 {
+            if let picker = presented(),
+               picker.view.accessibilityIdentifier == "XboxPicker." + mode.rawValue,
+               let handler = picker.delegate as? XboxFileBrowser.Coordinator {
+                try? await Task.sleep(nanoseconds:600_000_000)
+                precondition(!picker.allowsMultipleSelection && picker.shouldShowFileExtensions)
+                if let file {
+                    handler.documentPicker(picker,didPickDocumentsAt:[file])
+                } else {
+                    handler.documentPickerWasCancelled(picker)
+                }
+                for _ in 0..<150 {
+                    if presented() == nil { break }
+                    try? await Task.sleep(nanoseconds:50_000_000)
+                }
+                precondition(presented() == nil, "Picker did not close")
+                await waitIdle()
+                return
+            }
+            try? await Task.sleep(nanoseconds:50_000_000)
+        }
+        fatalError("Picker did not appear: " + mode.rawValue)
+    }
     await waitIdle()
     precondition(library.log.contains { $0.hasPrefix("Metal") })
-    let dir = FileManager.default.temporaryDirectory
-    let bad = dir.appendingPathComponent("default.xex")
-    try! Data("fixture".utf8).write(to:bad)
-    library.add(bad)
-    await waitIdle()
-    precondition(library.catalog.isEmpty && library.error != nil)
-    library.error = nil
-    let sample = dir.appendingPathComponent("Contract.iso")
-    try! Data("fixture".utf8).write(to:sample)
-    library.add(sample)
-    await waitIdle()
+    precondition(XboxPickerMode.gameFolder.types == [.folder])
+    precondition(XboxPickerMode.gameFile.types.contains(.item))
+    precondition(!XboxPickerMode.gameFile.types.contains(.folder))
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory
+    let docs = fm.urls(for:.documentDirectory,in:.userDomainMask)[0]
+    let games = docs.appendingPathComponent("Xbox 360/games",isDirectory:true)
+    await pick(.gameFolder,nil)
+    precondition(library.catalog.isEmpty && library.error==nil)
+    let sample = dir.appendingPathComponent("Контракт 1.ISO")
+    var image = Data(count:65536)
+    image.append(contentsOf:"MICROSOFT*XBOX*MEDIA".utf8)
+    try! image.write(to:sample)
+    await pick(.gameFile,sample)
+    precondition(library.error == nil, library.error ?? "")
+    let saved = games.appendingPathComponent(sample.lastPathComponent)
+    let copy = try! Data(contentsOf:saved)
+    precondition(copy == image && fm.fileExists(atPath:sample.path))
+    precondition(library.catalog.first?.name == sample.lastPathComponent)
+    let wrapper = docs.appendingPathComponent("Выбранная папка",isDirectory:true)
+    let extracted = wrapper.appendingPathComponent("Диск 1",isDirectory:true)
+    try! fm.createDirectory(at:extracted,withIntermediateDirectories:true)
+    try! Data("XEX2".utf8).write(to:extracted.appendingPathComponent("DEFAULT.XEX"))
+    try! Data("asset".utf8).write(to:extracted.appendingPathComponent("data.bin"))
+    await pick(.gameFolder,wrapper)
+    precondition(library.error == nil, library.error ?? "")
+    let imported = games.appendingPathComponent("Диск 1",isDirectory:true)
+    precondition(fm.fileExists(atPath:imported.appendingPathComponent("DEFAULT.XEX").path))
+    precondition(fm.fileExists(atPath:imported.appendingPathComponent("data.bin").path))
+    precondition(fm.fileExists(atPath:extracted.appendingPathComponent("data.bin").path))
+    precondition(library.catalog.first?.name == "Диск 1")
+    await pick(.gameFile,nil)
+    precondition(library.error == nil)
+
     guard let game = library.catalog.first else { fatalError("missing import") }
     precondition(game.count==2 && game.titleID=="00000001" && !library.running)
     library.settings()
@@ -54,8 +126,13 @@ import UIKit
             precondition(native == interpreted)
         }
     }
-    let docs = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
-    try! Data("PASS simulator adapter, import validation, settings, two start/stop cycles and 7777 interpreted vs native Pulse cases".utf8)
+    let bad = dir.appendingPathComponent("default.xex")
+    try! Data("XEX2".utf8).write(to:bad)
+    await pick(.gameFile,bad)
+    precondition(library.error?.contains("папку игры целиком") == true)
+    precondition(library.catalog.first?.name == "Диск 1")
+    precondition(!UIApplication.shared.isIdleTimerDisabled)
+    try! Data("PASS system file and folder picker presentation, delegate cancellation, ISO copy, nested folder and assets, standalone default.xex rejection, two start/stop cycles, 7777 Pulse cases".utf8)
         .write(to:docs.appendingPathComponent("play.txt"),options:.atomic)
 }
 #endif
