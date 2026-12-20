@@ -5,6 +5,7 @@
 #include "xenia/cpu/processor.h"
 #include "xenia/cpu/thread_state.h"
 #include "xenia/memory.h"
+#include "xenia/cpu/backend/GuestMemory.hpp"
 
 // Log only the first instruction, kernel return, and fault of each session.
 // The Objective-C host registers a function from our own signed framework.
@@ -24,17 +25,11 @@ static void ForgeEvent(unsigned kind, unsigned pc, unsigned word, const char* te
 
 namespace xe::cpu::backend {
 namespace {
-struct GuestBus {
+struct GuestBus : forge::GuestMemory<xe::Memory> {
   ThreadState* thread;
-  Memory* memory;
   uint8_t* page = nullptr;
   uint32_t tag = 0;
 
-  bool access(uint32_t addr, unsigned length, bool write) {
-    auto p = memory->QueryRangeAccess(addr, length);
-    return p == xe::memory::PageAccess::kReadWrite ||
-           (!write && p == xe::memory::PageAccess::kReadOnly);
-  }
   bool fetch(uint32_t addr, uint32_t& word) {
     if (addr-0x80000000u < 0x40000u) {
       word=(addr&4) ? 0x4e800020u : 0x44000042u;
@@ -42,46 +37,11 @@ struct GuestBus {
     }
     if (!page || (addr & ~4095u) != tag) {
       tag = addr & ~4095u;
-      if (!access(tag, 4096, false)) return false;
+      if (!allows(memory->QueryRangeAccess(tag,4096),false)) return false;
       page = memory->TranslateVirtual(tag);
     }
     std::memcpy(&word, page+(addr&4095u), 4);
     word = __builtin_bswap32(word);
-    return true;
-  }
-  bool read(uint32_t addr, unsigned length, uint64_t& value) {
-    if (!access(addr, length, false)) {
-      auto mmio = MMIOHandler::global_handler();
-      uint32_t v;
-      if (length != 4 || !mmio || !mmio->CheckLoad(addr, &v)) return false;
-      value = v;
-      return true;
-    }
-    value = 0;
-    std::memcpy(&value, memory->TranslateVirtual(addr), length);
-    value = __builtin_bswap64(value) >> (64-length*8);
-    return true;
-  }
-  bool write(uint32_t addr, unsigned length, uint64_t value) {
-    if (!access(addr, length, true)) {
-      auto mmio = MMIOHandler::global_handler();
-      return length == 4 && mmio && mmio->CheckStore(addr, uint32_t(value));
-    }
-    value = __builtin_bswap64(value << (64-length*8));
-    std::memcpy(memory->TranslateVirtual(addr), &value, length);
-    return true;
-  }
-  bool exchange(uint32_t addr, unsigned length, uint64_t old, uint64_t v, bool& ok) {
-    if (!access(addr, length, true) || (addr & (length-1))) return false;
-    if (length == 4) {
-      uint32_t expected = __builtin_bswap32(uint32_t(old));
-      ok = __atomic_compare_exchange_n(memory->TranslateVirtual<uint32_t*>(addr),
-          &expected, __builtin_bswap32(uint32_t(v)), false, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED);
-    } else {
-      uint64_t expected = __builtin_bswap64(old);
-      ok = __atomic_compare_exchange_n(memory->TranslateVirtual<uint64_t*>(addr),
-          &expected, __builtin_bswap64(v), false, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED);
-    }
     return true;
   }
   void executed(uint32_t pc, uint32_t word) {
@@ -120,10 +80,12 @@ class InterpretedFunction final : public GuestFunction {
   size_t machine_code_length() const override { return 0; }
 
   bool CallImpl(ThreadState* thread, uint32_t return_address) override {
-    GuestBus bus{thread, thread->memory()};
+    GuestBus bus{{thread->memory()},thread};
     forge::PowerPC<ppc::PPCContext, GuestBus> cpu{*thread->context(), bus};
     if (cpu.run(address(), return_address)) return true;
-    ForgeEvent(4, cpu.pc, cpu.word, cpu.error);
+    char report[384];
+    ForgeEvent(4,cpu.pc,cpu.word,
+               bus.fault.describe(report,*thread->context(),cpu.word,cpu.error));
     return false;
   }
 };

@@ -1,6 +1,8 @@
-# XboxForge 0.5.5
+# XboxForge 0.5.6
 
 ## XboxForge Play • iPhone and iPad, iOS 26+
+
+0.5.6 resolves physical RAM aliases for interpreter data accesses. When a physical window has no local allocation, the backing pages and an owning virtual view must both permit the transfer. Explicit protection, reservations and MMIO remain distinct. The regression at PC 0x8384C6D0 uses 0x7D2A592E (`stwx r9,r10,r11`) on a synthetic memory map. The actual game registers were unavailable. The startup check tests indexed stores in local memory. The error alert now includes the guest address, transfer width, failure reason and link register. Tap **Скопировать ошибку** to copy it.
 
 0.5.5 adds the missing VMX integer operations, including halfword merges, saturation, shifts, comparisons, products, reductions and pixel conversion. The regression at PC 0x8241FAC4 runs 0x1000684C (`vmrghh v0,v0,v13`) with overlapping registers. The startup log now reports a short self-test combining this instruction with the VMX128 unpack instruction from 0.5.4 (0x1BE4FFF5). Both tests use synthetic data. Launching the full game on an iPhone is still unverified.
 

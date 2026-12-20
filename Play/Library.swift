@@ -48,6 +48,18 @@ private func checkVectorCPU() -> Bool {
         r[7] == 0x40400607 && r[8] == 0x40401617 && r[9] == 0 && r[10] == 0x3f800000
 }
 
+private func checkIndexedStore() -> Bool {
+    // stwx r9,r10,r11, then read a word and the first byte at the
+    // expected address. Only the low 32 bits of the sum and data are used.
+    let code = AOT.encode([0x7d2a592e, 0x80600104, 0x88800104, 0x4e800020])
+    var r = [UInt64](repeating:0,count:32)
+    r[9] = 0xabcdef0112345678
+    r[10] = 0xffff_ffff_ffff_fffc
+    r[11] = 0x108
+    guard runLocalPowerPC(code, &r) == 0 else { return false }
+    return r[3] == 0x12345678 && r[4] == 0x12 && r[10] == 0xffff_ffff_ffff_fffc && r[11] == 0x108
+}
+
 @MainActor final class PlayerDelegate: NSObject, UIApplicationDelegate {
     let engine = XFEngine()
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
@@ -93,6 +105,7 @@ private func checkVectorCPU() -> Bool {
         let passed = runLocalPowerPC(Cartridge.sum, &probe)==0 && probe[3]==55 && probe[1]==0xff00
         record(passed ? "PowerPC без JIT • тест стека и вызовов пройден" : "Сбой теста PowerPC")
         record(checkVectorCPU() ? "VMX и VMX128 • тест пройден" : "Сбой теста VMX и VMX128")
+        record(checkIndexedStore() ? "STWX • тест записи пройден" : "Сбой теста записи STWX")
     }
 
     var busy: Bool { scanning || sheet || running }
@@ -310,6 +323,12 @@ struct PlayHome: View {
             }
         }
         .alert("XboxForge Play",isPresented:Binding(get:{ library.error != nil },set:{ if !$0 { library.error = nil } })) {
+            if let message = library.error, message.hasPrefix("PowerPC •") {
+                Button("Скопировать ошибку") {
+                    UIPasteboard.general.string = message
+                    library.error = nil
+                }
+            }
             Button("Закрыть",role:.cancel) { library.error = nil }
         } message: { Text(library.error ?? "") }
         #if targetEnvironment(simulator)

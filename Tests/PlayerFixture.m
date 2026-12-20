@@ -22,6 +22,10 @@ static BOOL active;
     NSString *report = ForgeCPUMessage(0x83d93cfc,0x1be4fff5,"Проверка команды VMX128");
     NSCAssert([report isEqualToString:@"PowerPC • Проверка команды VMX128\nPC 83D93CFC • 1BE4FFF5"],
               @"Invalid CPU diagnostic encoding");
+    NSString *store = ForgeCPUMessage(0x8384c6d0,0x7d2a592e,
+        "Запись 4 Б • A0001034\nСтраница только для чтения\nr10 A0001000 + r11 00000034\nLR 82000040");
+    NSCAssert([store containsString:@"Запись 4 Б • A0001034"] &&
+              [store hasSuffix:@"PC 8384C6D0 • 7D2A592E"], @"Missing guest memory diagnostic");
     observer=host;
 }
 + (BOOL)needsJIT { return NO; }

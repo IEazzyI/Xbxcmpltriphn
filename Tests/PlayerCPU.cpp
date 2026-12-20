@@ -58,6 +58,8 @@ struct InstructionBus : Ram {
   }
 };
 
+#include "PlayerMemory.hpp"
+
 static void testPackedVectors() {
   Context c;
   InstructionBus bus{{c},0x83D93CFC};
@@ -255,6 +257,7 @@ static void testIntegerVectors() {
 }
 
 int main() {
+  memory_test::test();
   testIntegerVectors();
   testPackedVectors();
   Context c;
