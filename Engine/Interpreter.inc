@@ -6,8 +6,21 @@
 #include "xenia/cpu/thread_state.h"
 #include "xenia/memory.h"
 
-// The intermediate, standalone X360iOS executable has no host adapter.
-extern "C" __attribute__((weak)) void ForgeCPUError(unsigned, unsigned, const char*) {}
+// Log only the first instruction, kernel return, and fault of each session.
+// The Objective-C host registers a function from our own signed framework.
+using ForgeReporter = void (*)(unsigned,unsigned,unsigned,const char*);
+static std::atomic<ForgeReporter> forge_reporter{nullptr};
+static std::atomic<unsigned> forge_events{0};
+extern "C" void ForgeBeginCPU(ForgeReporter reporter) {
+  forge_reporter.store(reporter);
+  forge_events.store(0);
+}
+static void ForgeEvent(unsigned kind, unsigned pc, unsigned word, const char* text) {
+  if (forge_events.load(std::memory_order_relaxed)&kind) return;
+  if ((forge_events.fetch_or(kind)&kind)==0) {
+    if (auto report=forge_reporter.load()) report(kind,pc,word,text);
+  }
+}
 
 namespace xe::cpu::backend {
 namespace {
@@ -23,6 +36,10 @@ struct GuestBus {
            (!write && p == xe::memory::PageAccess::kReadOnly);
   }
   bool fetch(uint32_t addr, uint32_t& word) {
+    if (addr-0x80000000u < 0x40000u) {
+      word=(addr&4) ? 0x4e800020u : 0x44000042u;
+      return true;
+    }
     if (!page || (addr & ~4095u) != tag) {
       tag = addr & ~4095u;
       if (!access(tag, 4096, false)) return false;
@@ -67,7 +84,15 @@ struct GuestBus {
     }
     return true;
   }
+  void executed(uint32_t pc, uint32_t word) {
+    ForgeEvent(1,pc,word,"выполнена первая инструкция");
+  }
   bool system(uint32_t pc) {
+    if (pc-0x80000000u < 0x40000u) {
+      page=nullptr;
+      auto backend=static_cast<NullBackend*>(thread->processor()->backend());
+      return backend->InvokeCallback(pc,thread->context());
+    }
     Function* target = thread->processor()->LookupFunction(pc);
     if (!target || target->behavior() != Function::Behavior::kExtern) return false;
     auto handler = static_cast<GuestFunction*>(target)->extern_handler();
@@ -75,6 +100,7 @@ struct GuestBus {
     page = nullptr;
     auto ctx = thread->context();
     handler(ctx, ctx->kernel_state);
+    ForgeEvent(2,pc,0x44000042,"возврат из системного вызова Xbox 360");
     return true;
   }
   uint64_t ticks() { return Clock::QueryGuestTickCount(); }
@@ -97,7 +123,7 @@ class InterpretedFunction final : public GuestFunction {
     GuestBus bus{thread, thread->memory()};
     forge::PowerPC<ppc::PPCContext, GuestBus> cpu{*thread->context(), bus};
     if (cpu.run(address(), return_address)) return true;
-    ForgeCPUError(cpu.pc, cpu.word, cpu.error);
+    ForgeEvent(4, cpu.pc, cpu.word, cpu.error);
     return false;
   }
 };

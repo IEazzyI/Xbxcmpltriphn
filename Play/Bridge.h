@@ -3,6 +3,8 @@
 #import "../Runtime/Entry.h"
 
 NS_ASSUME_NONNULL_BEGIN
+uint32_t forge_interpret(const uint8_t *code, uint32_t length, uint64_t *registers, uint8_t *ram);
+
 // Swift-facing API. Paths for play/details must come from the current catalog.
 @interface XFEngine : NSObject
 @property(nonatomic,copy,nullable) void (^event)(NSString *kind, NSString *value);

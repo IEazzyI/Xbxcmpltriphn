@@ -23,6 +23,14 @@ struct Disc: Identifiable {
     }
 }
 
+func runLocalPowerPC(_ program: Data, _ regs: inout [UInt64]) -> UInt32 {
+    guard regs.count == 32, !program.isEmpty, program.count <= 65536 else { return 3 }
+    var ram = [UInt8](repeating:0,count:65536)
+    return program.withUnsafeBytes { bytes in
+        forge_interpret(bytes.bindMemory(to:UInt8.self).baseAddress!,UInt32(program.count),&regs,&ram)
+    }
+}
+
 @MainActor final class PlayerDelegate: NSObject, UIApplicationDelegate {
     let engine = XFEngine()
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
@@ -67,7 +75,10 @@ struct Disc: Identifiable {
         if let last = UserDefaults.standard.string(forKey:lastAttemptKey) {
             record("Предыдущий запуск завершился без сигнала выхода. Последний этап • "+last)
         }
-        record("Процессор • интерпретатор PowerPC без JIT")
+        var probe = [UInt64](repeating:0,count:32)
+        probe[1] = 0xff00
+        let passed = runLocalPowerPC(Cartridge.sum, &probe)==0 && probe[3]==55 && probe[1]==0xff00
+        record(passed ? "PowerPC без JIT • тест стека и вызовов пройден" : "Сбой теста PowerPC")
     }
 
     var busy: Bool { scanning || transfer || sheet || running }
@@ -110,7 +121,7 @@ struct Disc: Identifiable {
             refresh()
         case "error":
             error = value
-            record(value)
+            if log.last != value { record(value) }
             if engine?.active != true {
                 running = false
                 state = "Запуск прерван"
@@ -125,7 +136,11 @@ struct Disc: Identifiable {
         case "changed":
             if busy { needsRefresh = true } else { refresh() }
         case "log":
-            // Never persist paths, pairing information or verbose controller traces.
+            // Keep only interpreter milestones and errors. No paths or controller traces.
+            if value.hasPrefix("PowerPC •") {
+                if log.last != value { record(value) }
+                if running { checkpoint(value) }
+            }
             if value == "xbox360: the game was not started" {
                 record("Игра не запустилась")
                 if error == nil { error = "Игра не запустилась. Откройте журнал запуска и проверьте файлы игры." }
@@ -273,7 +288,7 @@ struct PlayHome: View {
                                 Image(systemName:"waveform.path.ecg").font(.title2)
                                 VStack(alignment:.leading) {
                                     Text("Pulse").bold()
-                                    Text("Встроенная игра • PowerPC → ARM64").font(.caption).foregroundStyle(.secondary)
+                                    Text("Встроенная игра • интерпретатор PowerPC").font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 Image(systemName:"play.fill")

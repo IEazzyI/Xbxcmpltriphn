@@ -33,6 +33,11 @@ edit(xe/"emulator.cc",
       '  XELOGI("XboxForge-PPC-interpreter");\n\n'))
 edit(xe/"app/xenia_main_ios.mm",
      (("  // The JIT tool stops", "  ios_context.set_emulation_pause_callback"), ""))
+edit(xe/"cpu/xex_module.cc",
+     (("static bool EarlyPrecompilationEnabled() {", "\n}"), "static bool EarlyPrecompilationEnabled() { return false;"))
+edit(xe/"emulator.cc",
+     ("  if (module->xex_module()) {\n    module->xex_module()->PrecompileDiscoveredFunctions();\n"
+      "    module->xex_module()->PrecompileStaticInitializers();\n  }", ""))
 edit(xe/"cpu/ppc/ppc_frontend.cc",
      ('#include "xenia/cpu/ppc/ppc_frontend.h"',
       '#include "xenia/cpu/ppc/ppc_frontend.h"\n#include "xenia/cpu/function.h"'),
@@ -40,7 +45,10 @@ edit(xe/"cpu/ppc/ppc_frontend.cc",
       "  if (!function->has_end_address()) function->set_end_address(function->address());\n"
       "  return true;"))
 backend = xe/"cpu/backend"
-edit(backend/"null_backend.h", ('return "null";', 'return "interpreter";'))
+edit(backend/"null_backend.h",
+     ('#include "xenia/cpu/backend/backend.h"', '#include "xenia/cpu/backend/backend.h"\n#include <map>\n#include <mutex>'),
+     (' public:', ' public:\n  using Backend::CreateGuestTrampoline;\n' + (engine/"Callbacks.inc").read_text()),
+     ('return "null";', 'return "interpreter";'))
 for h in engine.glob("*.hpp"):
     shutil.copyfile(h, backend/h.name)
 edit(backend/"null_backend.cc",
@@ -51,6 +59,31 @@ edit(backend/"null_backend.cc",
 (backend/"jit_memory_ios.cc").write_text("")
 
 ios = xe/"ui/ios"
+edit(xe/"kernel/xboxkrnl/xboxkrnl_usermode.cc",
+     ("  auto function =\n      context->processor->backend()->code_cache()->LookupFunction(ex->pc());",
+      "  auto cache = context->processor->backend()->code_cache();\n"
+      "  auto function = cache ? cache->LookupFunction(ex->pc()) : nullptr;"))
+edit(xe/"kernel/invocation_capture.cc",
+     ("pc ? code_cache->LookupFunction(pc) : nullptr", "pc && code_cache ? code_cache->LookupFunction(pc) : nullptr"))
+# The iOS 26 SDK predates the optional iOS 27 metrics and second-screen APIs.
+edit(ios/"CMakeLists.txt",
+     (("target_link_options(xenia-ui-ios PUBLIC", "target_link_libraries(xenia-ui-ios PUBLIC"), ""))
+(ios/"shared/ios_state_reporting.mm").write_text(
+    '#import "xenia/ui/ios/shared/ios_state_reporting.h"\nvoid xe_ios_state_reporting_note_title(uint32_t) {}\n')
+edit(ios/"app/ios_external_display.mm",
+     (("  if (@available(iOS 27.0, *)) {", "  return nil;\n}"), "  (void)view_controller;\n"))
+edit(ios/"shared/ios_diagnostics.mm",
+     (('  details[@"jit"] = xe::cpu::backend::IOSJitMemory::', '  xe_ios_session_note_crash_details(details);'),
+      '  details[@"jit"] = @"none";\n'))
+edit(ios/"settings/ios_config_catalog.mm",
+     (("  IOSConfigSection jit;", "  return sections;"), ""),
+     (("  IOSConfigSection automation;", "  IOSConfigSection dashboard;"), ""))
+edit(ios/"launcher/ios_document_import_coordinator.mm",
+     (("  if ([_host documentImportCoordinatorJITAcquired]) {", "\n}"),
+      "  [_host documentImportCoordinatorLaunchGameAtPath:path displayName:displayName];"))
+edit(ios/"launcher/ios_launcher_overlay_view.mm",
+     ("  _jitWarningCard.hidden = _jitAcquired;", "  _jitWarningCard.hidden = YES;"),
+     ("_memoryWarningCard.hidden = _memoryEntitlementEnabled || !_jitAcquired;", "_memoryWarningCard.hidden = _memoryEntitlementEnabled;"))
 edit(ios/"app/ios_app_delegate.mm", ("[X360DeviceSetup registerPairing];", ""))
 edit(ios/"settings/ios_settings_hub_view_controller.mm",
      (("                   [XeniaSettingsHubItem\n                       itemWithKind:XeniaSettingsHubCategoryKindDeveloperConnection",
@@ -87,12 +120,20 @@ edit(glue,
      ("    [X360DeviceSetup registerPairing];", ""),
      (('+ (BOOL)needsJIT {', '+ (void)play:'), '+ (BOOL)needsJIT { return NO; }\n\n'),
      ('Status(X360JITIsUsable() ? @"Starting…" : @"Turning on JIT…");', 'Status(@"Starting…");'),
+     ('  [g_host emulatorGameStarts:g_game];',
+      '  ForgeBeginCPU(ForgeReportCPU);\n  [g_host emulatorGameStarts:g_game];'),
+     ('#include <cstdio>', '#include <cstdio>\n'
+      'extern "C" void ForgeBeginCPU(void (*)(unsigned,unsigned,unsigned,const char*));\n'
+      'static void ForgeReportCPU(unsigned,unsigned,unsigned,const char*);'),
      ('@implementation XenithXbox360\n', r'''
-extern "C" void ForgeCPUError(unsigned pc, unsigned word, const char* reason) {
+static void ForgeReportCPU(unsigned kind, unsigned pc, unsigned word, const char* reason) {
   NSString* message = [[NSString alloc] initWithFormat:@"PowerPC • %s • PC %08X • %08X", reason, pc, word];
   dispatch_async(dispatch_get_main_queue(), ^{
     [g_host emulatorLog:message];
-    if (g_game) [g_host emulatorGame:g_game needsAttention:message];
+    if (kind==4 && g_game) {
+      [g_host emulatorGame:g_game needsAttention:message];
+      [XenithXbox360 quit];
+    }
     [message release];
   });
 }

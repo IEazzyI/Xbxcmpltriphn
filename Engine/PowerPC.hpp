@@ -108,6 +108,9 @@ struct PowerPC {
       if ((pc&3) || !bus.fetch(pc,word)) return fail("Адрес команды недоступен");
       W next=pc+4;
       if (!step(next)) return false;
+      if constexpr (requires { bus.executed(pc,word); }) {
+        if (count==1) bus.executed(pc,word);
+      }
       pc=next;
     }
     return true;

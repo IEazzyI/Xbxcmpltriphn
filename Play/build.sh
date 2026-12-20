@@ -50,9 +50,10 @@ swiftc -import-objc-header Core/Forge.h Core/*.swift Tools/main.swift "$base/hos
 "$base/codegen" "$app/Runner.dat" "$base/Pulse.ipa"
 "${cc[@]}" -c build/pulse.s -o "$base/Pulse.o"
 "${cc[@]}" -std=c++17 -O2 -c Core/Graph.cpp -o "$base/Graph.o"
+"${cc[@]}" -std=c++20 -O2 -c Play/LocalPowerPC.cpp -o "$base/LocalPowerPC.o"
 "${cc[@]}" -O2 -Ibuild/upstream -fobjc-arc -fmodules -c Play/Bridge.m -o "$base/Bridge.o"
 "${swift[@]}" -O -D FORGE_PLAY -import-objc-header Play/Bridge.h App/*.swift Core/*.swift \
-    Runtime/Runner.swift "${player_sources[@]}" "$base/Graph.o" "$base/Bridge.o" "$base/Pulse.o" \
+    Runtime/Runner.swift "${player_sources[@]}" "$base/Graph.o" "$base/Bridge.o" "$base/LocalPowerPC.o" "$base/Pulse.o" \
     -lc++ -Xlinker -rpath -Xlinker @executable_path/Frameworks -o "$app/XboxForgePlay"
 plutil -lint "$app/Info.plist"
 if [[ "$platform" == iphoneos ]]; then

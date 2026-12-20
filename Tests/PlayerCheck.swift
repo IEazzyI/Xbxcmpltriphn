@@ -43,8 +43,19 @@ import UIKit
     regs[3]=55; regs[4]=55; regs[8]=3
     var ram = [UInt8](repeating:0,count:65536)
     precondition(forge_entry(&regs,&ram)==0 && regs[5]==1 && regs[8]==3)
+    precondition(library.log.contains { $0.contains("тест стека и вызовов пройден") })
+    for p in 0...100 {
+        for t in 12...88 {
+            var native = [UInt64](repeating:0,count:32)
+            native[3]=UInt64(p); native[4]=UInt64(t); native[6]=3; native[8]=2
+            var interpreted = native
+            precondition(forge_entry(&native,&ram)==0)
+            precondition(runLocalPowerPC(Cartridge.pulse,&interpreted)==0)
+            precondition(native == interpreted)
+        }
+    }
     let docs = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
-    try! Data("PASS simulator adapter, import validation, settings, two start/stop cycles and native Pulse".utf8)
+    try! Data("PASS simulator adapter, import validation, settings, two start/stop cycles and 7777 interpreted vs native Pulse cases".utf8)
         .write(to:docs.appendingPathComponent("play.txt"),options:.atomic)
 }
 #endif

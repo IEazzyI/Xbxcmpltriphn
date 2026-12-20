@@ -80,5 +80,28 @@ int main() {
   assert(!run({0x44000042}) && bus.calls==1);
   assert(!run({0x8060ffff}));
   assert(!run({0x48000000}) && bus.polls==100);
+  // PPC64 big-endian .text produced with LLVM 17 (-O3, cpu=ppc64).
+  // Move sprites around a 1024-unit track. Test the emitted machine code
+  // against the reference calculation over both directions and wraparound.
+  for (unsigned ticks=1;ticks<=64;++ticks) {
+    c.r[3]=0x1000; c.r[4]=0x1800; c.r[5]=ticks; c.r[6]=256;
+    uint64_t score=0;
+    for (unsigned i=0;i<256;++i) {
+      bus.write(0x1000+4*i,4,i*13);
+      bus.write(0x1800+4*i,4,i-128);
+      auto pos=(i*13+(i-128)*ticks)&1023;
+      score+=pos*pos;
+    }
+    assert(run({0x38e00001,0x28260001,0x4181000c,0x60e60000,0x48000004,
+                0x3884fffc,0x7cc903a6,0x38c3fffc,0x38600000,0x84e40004,
+                0x85060004,0x7ce729d2,0x7ce74214,0x78e705a0,0x90e60000,
+                0x7d0739d2,0x7c634214,0x4200ffe0,0x4e800020}));
+    assert(c.r[3]==score);
+    for (unsigned i=0;i<256;++i) {
+      uint64_t v;
+      assert(bus.read(0x1000+4*i,4,v) && v==((i*13+(i-128)*ticks)&1023));
+    }
+  }
+  puts("PASS compiled PPC64 loop for 16384 positions");
   puts("PASS PowerPC loop, ABI, imports, memory, atomic, FPU, VMX, VMX128 and fault handling");
 }

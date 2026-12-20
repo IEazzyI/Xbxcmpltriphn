@@ -16,12 +16,7 @@ export CMAKE_OBJC_COMPILER_LAUNCHER=ccache CMAKE_OBJCXX_COMPILER_LAUNCHER=ccache
 mkdir -p "$WORK"
 trap 'ccache --show-stats || true' EXIT
 python3 "$HERE/stage.py" "$HERE/X360iOS" "$SOURCE"
-if [[ -f Engine/prepare.py ]]; then
-    python3 Engine/prepare.py "$SOURCE" "$HERE"
-else
-    # Only the portable static libraries and offline shader tools are needed.
-    : > "$SOURCE/cmake/ios/X360iOS.cmake"
-fi
+python3 Engine/prepare.py "$SOURCE" "$HERE"
 (cd "$SOURCE"; python3 xenia-build.py slang)
 export SLANGC_PATH="$(find "$SOURCE/.slang" -type f -name slangc -print -quit)"
 test -x "$SLANGC_PATH"
@@ -32,6 +27,7 @@ run_compiler() {
     shift
     if ! "$@" >"$WORK/$logfile.log" 2>&1; then
         grep -E -B1 -A4 'error:|FAILED:|Undefined symbols|fatal error|ninja: error|CMake Error' "$WORK/$logfile.log" | head -120 || true
+        grep -E -A55 '^Undefined symbols' "$WORK/$logfile.log" | head -65 || true
         tail -25 "$WORK/$logfile.log"
         return 1
     fi

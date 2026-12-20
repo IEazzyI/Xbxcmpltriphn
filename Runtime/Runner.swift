@@ -168,7 +168,14 @@ struct PulseView: View {
             return
         }
         r[3] = UInt64(pos.rounded()); r[4] = UInt64(target)
+        #if FORGE_PLAY
+        guard runLocalPowerPC(Cartridge.pulse, &r) == 0 else {
+            info = "Ошибка выполнения PowerPC"
+            return
+        }
+        #else
         execute(&r)
+        #endif
         if r[7] == 1 {
             best = max(best,Int(clamping:r[5]))
             target = target >= 50 ? Int.random(in:12...36) : Int.random(in:64...88)
