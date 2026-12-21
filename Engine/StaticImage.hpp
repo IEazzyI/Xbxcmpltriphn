@@ -1,4 +1,5 @@
 #pragma once
+#include <bit>
 #include <cstdint>
 #include <cstddef>
 #include <cstring>
@@ -59,7 +60,7 @@ struct View {
     using Fn=U(*)(U*,U*,U*,W,W,W);
     auto& c=cpu.c;
     W cr=W(c.cr());
-    auto fn=reinterpret_cast<Fn>(words+code);
+    auto fn=std::bit_cast<Fn>(words+code);
     U result=fn(c.r,&c.lr,&c.ctr,cr,W(c.xer_so),cpu.pc+count*4);
     if (W(result>>32)!=cr) c.set_cr(W(result>>32));
     next=W(result);
