@@ -139,6 +139,37 @@ import UIKit
         }
     }
     trace("Pulse passed")
+    // Supply a small, uncompressed synthetic XEX2 through both input paths.
+    var module = Data(count:0x11000)
+    func word(_ offset: Int, _ value: UInt32) {
+        withUnsafeBytes(of:value.bigEndian) { module.replaceSubrange(offset..<(offset+4),with:$0) }
+    }
+    word(0,0x58455832); word(8,0x1000); word(16,0x100); word(20,3)
+    word(24,0x10100); word(28,0x82000000)
+    word(32,0x10201); word(36,0x82000000)
+    word(40,0x40006); word(44,0x60)
+    word(0x60,0x003b8d49); word(0x6c,0x5553088c)
+    word(0x104,65536); word(0x210,0x82000000); word(0x280,1); word(0x284,0x11)
+    word(0x1000,0x38600037); word(0x1004,0x4e800020)
+    try! module.write(to:xex)
+    let edit = try! FileHandle(forWritingTo:full)
+    try! edit.seek(toOffset:0x2090014)
+    try! edit.write(contentsOf:Data([34,0,0,0,0,8,0,0]))
+    try! edit.seek(toOffset:0x2080000+34*2048)
+    try! edit.write(contentsOf:Data([0,0,0,0,36,0,0,0,0,16,1,0,0,11])+Data("DeFAult.xeX".utf8))
+    try! edit.seek(toOffset:0x2080000+36*2048)
+    try! edit.write(contentsOf:module)
+    try! edit.close()
+    for url in [xex,full] {
+        let result = try! await Task.detached { try ForgeGame.build(url) }.value
+        guard let ipa = result.ipa, fm.fileExists(atPath:ipa.path),
+              result.log.contains("подсказки отключены"),result.log.contains("1 блоков, 2 команд") else {
+            fatalError(result.log)
+        }
+        if url == xex { try! fm.removeItem(at:ipa) }
+    }
+    trace("PASS XEX and ISO to ARM64 IPA, exact-disc profile verification")
+
     let saved = try! Data(contentsOf:asset)
     precondition(saved == Data("asset".utf8))
     precondition((try! fm.contentsOfDirectory(atPath:old.path)) == ["Legacy.iso"])

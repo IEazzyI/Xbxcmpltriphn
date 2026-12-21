@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 REV = "c6332207adb7951a66606db4ed76d0fd3adc2ca2"
-RELEASE = "0.5.8"
+RELEASE = "0.6.0"
 HEADER_HASH = "7ba93a0c818ef485a7609a1b99f4423c3ccbaec220769ee8f8763fc34620f648"
 PLAYER = "com.xboxforge.play"
 CORE = "Frameworks/XenithXbox360.framework"
@@ -59,7 +59,7 @@ def write_info(app, simulator=False):
         NSBluetoothAlwaysUsageDescription="Подключение игровых контроллеров.",
         NSPhotoLibraryAddUsageDescription="Сохранение снимков экрана игры.",
         UISupportedExternalAccessoryProtocols=["com.xiaoji.M2boot"],
-        CFBundleVersion="13", CFBundleShortVersionString=RELEASE, ForgeCPU="Interpreter",
+        CFBundleVersion="14", ForgeCompiler="ARM64-AOT", CFBundleShortVersionString=RELEASE, ForgeCPU="Interpreter",
         ForgeRuntimeVersion=RELEASE, ForgeRuntimeSource=(
             f"https://github.com/ibuhs/Xenith/tree/{REV}/emulators/xbox360"))
     (app/"Info.plist").write_bytes(plistlib.dumps(info))
@@ -89,7 +89,8 @@ def check(app):
     if "_OBJC_CLASS_$_XenithXbox360" not in symbols:
         raise ValueError("Missing Xbox 360 entry class")
     expected = ["openWithDocuments:library:host:", "games", "refreshGames:",
-                "play:", "quit", "openSettingsClosed:", "openGame:closed:"]
+                "play:", "quit", "openSettingsClosed:", "openGame:closed:",
+                "forgeModule:", "forgeInstall:length:"]
     data = core.read_bytes()
     if b"XboxForge-PPC-interpreter" not in data:
         raise ValueError("Interpreter not linked")

@@ -11,6 +11,7 @@
 #include "xenia/cpu/thread_state.h"
 #include "xenia/memory.h"
 #include "xenia/cpu/backend/GuestMemory.hpp"
+#include <optional>
 
 // Report only the first occurrence of each milestone in a session.
 // The Objective-C host registers a function from our own signed framework.
@@ -28,7 +29,21 @@ static void ForgeEvent(unsigned kind, unsigned pc, unsigned word, const char* te
   }
 }
 
+// Registered once from the installed application bundle before the first
+// processor exists. The host keeps this signed framework loaded for life.
+static forge::aot::View forge_image;
+extern "C" bool ForgeRegisterImage(const void* data,size_t length) {
+  return !forge_image.words && forge_image.open(data,length);
+}
 namespace xe::cpu::backend {
+void NullBackend::SelectTitle(uint32_t title,uint32_t media,uint32_t base,uint32_t entry) {
+  bool match=forge_image.matches(title,media,base,entry);
+  compiled.store(match?&forge_image:nullptr,std::memory_order_release);
+  if (forge_image.words) {
+    XELOGI("XboxForge AOT {:08X}/{:08X} match={} blocks={}",title,media,match,forge_image.h.blocks);
+    ForgeEvent(16,entry,title,match?"Профиль ARM64 совпал":"Другой диск • интерпретатор PowerPC");
+  }
+}
 namespace {
 // Kernel helpers doing interlocked updates participate in the same
 // reservations as guest lwarx/ldarx. Their token follows the guest thread.
@@ -76,11 +91,27 @@ struct GuestBus : forge::GuestMemory<xe::Memory> {
   uint8_t* page = nullptr;
   uint32_t tag = 0;
   unsigned spins=0;
+  const forge::aot::View* native=nullptr;
+  std::optional<xe::global_unique_lock_type> interruptLock;
   forge::GuestTrace trace{};
   explicit GuestBus(ThreadState* state)
       : forge::GuestMemory<xe::Memory>{state->memory()}, thread(state),
         backend(static_cast<NullBackend*>(state->processor()->backend())) {
     shared=&backend->reservations;
+    native=backend->compiled.load(std::memory_order_acquire);
+  }
+  void interrupts(bool enabled) {
+    if (enabled) interruptLock.reset();
+    else if (!interruptLock) interruptLock.emplace(xe::global_critical_region::AcquireDirect());
+  }
+  template<class CPU>
+  uint32_t compiled(CPU& cpu,uint32_t stop,uint32_t& next,unsigned& retired) {
+    if (!native) return forge::aot::Slow;
+    auto start=cpu.pc,op=cpu.word;
+    auto kind=native->run(cpu,stop,next,retired);
+    if (kind==forge::aot::Native && !(forge_events.load(std::memory_order_relaxed)&32))
+      ForgeEvent(32,start,op,"Выполнен первый блок ARM64 без JIT");
+    return kind;
   }
   bool stopping() const { return backend->Stopping() || forge::AudioCallback::cancelled(); }
 
@@ -147,7 +178,7 @@ struct GuestBus : forge::GuestMemory<xe::Memory> {
   }
   uint64_t ticks() { return Clock::QueryGuestTickCount(); }
   void spin(uint32_t pc) {
-    if ((++spins&15) || !spin_wait_release_handler || stopping() ||
+    if ((++spins&15) || interruptLock || !spin_wait_release_handler || stopping() ||
         xe::global_critical_region::is_held_by_current_thread()) return;
     page=nullptr;
     auto* ctx=thread->context();
@@ -160,7 +191,7 @@ struct GuestBus : forge::GuestMemory<xe::Memory> {
     page = nullptr;
     ctx->last_safepoint_pc = pc;
     // The scheduler re-arms this byte when the guest cannot yield yet.
-    if (__atomic_load_n(&ctx->preempt_requested, __ATOMIC_ACQUIRE) && preempt_yield_handler &&
+    if (!interruptLock && __atomic_load_n(&ctx->preempt_requested, __ATOMIC_ACQUIRE) && preempt_yield_handler &&
         __atomic_exchange_n(&ctx->preempt_requested,0,__ATOMIC_ACQ_REL))
       preempt_yield_handler(ctx);
     return !stopping();

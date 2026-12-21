@@ -14,6 +14,25 @@ static BOOL active;
 @interface XenithXbox360 : NSObject <XenithEmulatorPart>
 @end
 @implementation XenithXbox360
++ (NSData *)forgeModule:(NSData *)xex {
+    if (xex.length != 0x11000) return nil;
+    return [xex subdataWithRange:NSMakeRange(0x1000, 65536)];
+}
++ (BOOL)forgeInstall:(const void *)data length:(NSUInteger)size {
+    if (size!=268435456 || !data) return NO;
+    const uint32_t *code = data;
+    if (code[0]!=0x58464131 || code[1]!=1 || code[10]!=1 || code[11]!=2) return NO;
+    uint32_t offset=code[17]>>4;
+    if (offset!=code[8] || offset>=code[9] || code[9]>size/4) return NO;
+    typedef uint64_t (*Block)(uint64_t*,uint64_t*,uint64_t*,uint32_t,uint32_t,uint32_t);
+    Block test=(Block)(code+offset);
+    uint64_t regs[32]={}, lr=0x82008000, ctr=7;
+    uint64_t value=test(regs,&lr,&ctr,0x12345678,0,0x82000008);
+    if (value!=0x1234567882008000ULL || regs[3]!=55 || ctr!=7) return NO;
+    NSURL *docs = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    return [@"PASS reinstalled AOT IPA executed ARM64 in the simulator" writeToURL:
+            [docs URLByAppendingPathComponent:@"static.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
 + (void)openWithDocuments:(NSURL *)docs library:(NSURL *)data host:(id<XenithEmulatorHost>)host {
     NSCAssert([NSFileManager.defaultManager fileExistsAtPath:docs.path],@"missing Documents");
     NSCAssert([NSFileManager.defaultManager fileExistsAtPath:data.path],@"missing Library");

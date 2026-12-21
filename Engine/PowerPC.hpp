@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include "StaticImage.hpp"
 
 // Direct interpreter for the 64-bit Xbox 360 PowerPC with a 32-bit address
 // space. The bus returns big-endian integers in host order. It owns all
@@ -108,15 +109,25 @@ struct PowerPC {
   }
   bool run(W start, W stop) {
     error=nullptr;
-    W count=0;
+    W budget=0;
+    bool first=true;
     bool retrying=false;
     unsigned redirects=0;
     for (pc=start; pc!=stop;) {
       word=0;
-      if (!(count++ & 1023) && !bus.poll(pc)) return fail("Выполнение остановлено");
+      if (!budget) {
+        if (!bus.poll(pc)) return fail("Выполнение остановлено");
+        budget=1024;
+      }
       if ((pc&3) || !bus.fetch(pc,word)) return fail("Адрес команды недоступен");
       W next=pc+4;
-      if (!step(next)) {
+      unsigned retired=1;
+      W startPC=pc, startWord=word;
+      W kind=aot::Slow;
+      if constexpr (requires { bus.compiled(*this,stop,next,retired); })
+        kind=bus.compiled(*this,stop,next,retired);
+      budget=retired>=budget?0:budget-retired;
+      if (!dispatch(kind,next)) {
         if constexpr (requires { bus.resumeDataFault(pc,word,retrying); }) {
           // A handler may remap data and request a retry, or install a
           // different PC and register state. Never guess the return address.
@@ -136,11 +147,27 @@ struct PowerPC {
       retrying=false;
       redirects=0;
       if constexpr (requires { bus.executed(pc,word); }) {
-        if (count==1) bus.executed(pc,word);
+        if (first) bus.executed(startPC,startWord);
       }
+      first=false;
       pc=next;
     }
     return true;
+  }
+  bool dispatch(W kind,W& next) {
+    if (kind==aot::Native) return true;
+    if (kind==aot::Slow) return step(next);
+    W op=word>>26,d=word>>21&31,a=word>>16&31,b=word>>11&31,x=word>>1&1023;
+    switch (kind) {
+      case aot::Memory: return memory(op,W((a?c.r[a]:0)+U(S(int16_t(word)))),d,a);
+      case aot::Double:
+        if ((word&3)>(op==58?2u:1u)) return fail("Неверная команда DS");
+        return memory(op+(word&3),W((a?c.r[a]:0)+U(S(int16_t(word&0xfffc)))),d,a);
+      case aot::Extended: return extended(d,a,b,x);
+      case aot::Float: return floating(d,a,b,x,op==59);
+      case aot::Vector: return vector(d,a,b);
+      default: return step(next);
+    }
   }
   bool step(W& next) {
     W op=word>>26, d=word>>21&31, a=word>>16&31, b=word>>11&31, x=word>>1&1023;
@@ -268,7 +295,15 @@ struct PowerPC {
       }
       case 512: field(d>>2,c.xer()>>28); c.xer_so=c.xer_ov=c.xer_ca=0; return true;
       case 83: c.r[d]=c.msr; return true;
-      case 146: case 178: c.msr=D; return true;
+      case 146: case 178: {
+        // ReXGlue builder/system.cpp: the Xenon mtmsrd interrupt
+        // sequence writes EE and RI, not the whole source register.
+        U value=x==178 ? ((D&0x8002u)|(c.msr&~U(0x8002))) : D;
+        if constexpr (requires { bus.interrupts(true); })
+          if ((c.msr^value)&0x8000) bus.interrupts((value&0x8000)!=0);
+        c.msr=value;
+        return true;
+      }
       case 339: case 371:
         switch (spr) {
           case 1: c.r[d]=c.xer(); break;

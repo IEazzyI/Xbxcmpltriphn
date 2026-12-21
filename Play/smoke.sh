@@ -29,3 +29,23 @@ if [[ ! -e "$dir/Documents/play.txt" ]]; then
     exit 1
 fi
 grep PASS "$dir/Documents/play.txt"
+
+# Sign the output as a new install. Only simulator fixtures are used here.
+xcrun simctl terminate "$device" "$id"
+ipa=$(find "$dir/Documents" -type f -name 'XboxForge-*.ipa' -print -quit)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+unzip -q "$ipa" -d "$work"
+app="$work/Payload/XboxForgePlay.app"
+for fw in "$app"/Frameworks/*.framework; do codesign --force -s - "$fw"; done
+codesign --force -s - "$app"
+codesign --verify --deep --strict "$app"
+xcrun simctl install "$device" "$app"
+dir=$(xcrun simctl get_app_container "$device" "$id" data)
+xcrun simctl launch "$device" "$id"
+for i in {1..35}; do
+    if [[ -e "$dir/Documents/static.txt" ]]; then break; fi
+    sleep 1
+done
+grep PASS "$dir/Documents/static.txt"
+grep PASS "$dir/Documents/play.txt"

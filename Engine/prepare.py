@@ -27,6 +27,13 @@ def edit(path, *changes):
 (source/"cmake/ios/X360iOS.cmake").write_text("")
 edit(source/"cmake/ios/App.cmake", ("  xenia-cpu-backend-a64\n", ""))
 edit(xe/"emulator.cc",
+     ('  auto main_thread = kernel_state_->LaunchModule(module);',
+      '''  auto* forge_cpu = static_cast<xe::cpu::backend::NullBackend*>(processor_->backend());
+  forge_cpu->SelectTitle(info ? uint32_t(info->title_id) : 0,
+                         info ? uint32_t(info->media_id) : 0,
+                         info ? module->xex_module()->base_address() : 0,
+                         module->entry_point());
+  auto main_thread = kernel_state_->LaunchModule(module);'''),
      ('  XELOGI("ResetTitle: stopping title and resetting kernel");',
       '  XELOGI("ResetTitle: stopping title and resetting kernel");\n'
       '  if (processor_ && processor_->backend()) {\n'
@@ -57,7 +64,8 @@ edit(xe/"cpu/ppc/ppc_frontend.cc",
 backend = xe/"cpu/backend"
 edit(backend/"null_backend.h",
      ('#include "xenia/cpu/backend/backend.h"', '#include "xenia/cpu/backend/backend.h"\n'
-      '#include "xenia/cpu/backend/Reservations.hpp"\n#include <map>\n#include <mutex>'),
+      '#include "xenia/cpu/backend/Reservations.hpp"\n#include "xenia/cpu/backend/StaticImage.hpp"\n'
+      '#include <map>\n#include <mutex>'),
      (' public:', ' public:\n  using Backend::CreateGuestTrampoline;\n' + (engine/"Callbacks.inc").read_text()),
      ('return "null";', 'return "interpreter";'))
 for h in engine.glob("*.hpp"):
@@ -197,6 +205,8 @@ edit(glue,
      ('  [g_host emulatorGameStarts:g_game];',
       '  ForgeBeginCPU(ForgeReportCPU);\n  [g_host emulatorGameStarts:g_game];'),
      ('#include <cstdio>', '#include <cstdio>\n#include "CPUReport.h"\n'
+      '#include "xenia/cpu/xex_module.h"\n'
+      'extern "C" bool ForgeRegisterImage(const void*,size_t);\n'
       'extern "C" void ForgeBeginCPU(void (*)(unsigned,unsigned,unsigned,const char*));\n'
       'static void ForgeReportCPU(unsigned,unsigned,unsigned,const char*);'),
      ('@implementation XenithXbox360\n', r'''
@@ -214,5 +224,14 @@ static void ForgeReportCPU(unsigned kind, unsigned pc, unsigned word, const char
 }
 
 @implementation XenithXbox360
++ (BOOL)forgeInstall:(const void*)image length:(NSUInteger)length {
+  return ForgeRegisterImage(image,length);
+}
++ (NSData*)forgeModule:(NSData*)xex {
+  auto bytes=std::span<const uint8_t>(static_cast<const uint8_t*>(xex.bytes),xex.length);
+  auto image=xe::cpu::ReadXexHostImage(bytes);
+  if (!image || image->data.empty()) return nil;
+  return [NSData dataWithBytes:image->data.data() length:image->data.size()];
+}
 '''))
 print("PowerPC interpreter installed in staged sources")

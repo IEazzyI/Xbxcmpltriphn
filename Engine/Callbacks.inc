@@ -1,5 +1,7 @@
   // Lifetime is exactly one Processor. A reset can never cancel the next title.
   forge::Reservations reservations;
+  std::atomic<const forge::aot::View*> compiled{nullptr};
+  void SelectTitle(uint32_t title,uint32_t media,uint32_t base,uint32_t entry);
   std::atomic<bool> stopping{false};
   void RequestStop() { stopping.store(true,std::memory_order_release); }
   bool Stopping() const { return stopping.load(std::memory_order_acquire); }

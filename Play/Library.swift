@@ -109,7 +109,8 @@ private func checkIndexedStore() -> Bool {
         record(checkIndexedStore() ? "STWX • тест записи пройден" : "Сбой теста записи STWX")
     }
 
-    var busy: Bool { scanning || sheet || running }
+    @Published var compiling = false
+    var busy: Bool { scanning || sheet || running || compiling }
     var disabled: Bool { !ready || busy }
     var canStop: Bool { running && engine?.active == true }
     static func summary(_ message: String) -> String {
@@ -138,6 +139,9 @@ private func checkIndexedStore() -> Bool {
         }
         ready = true
         record("XeniOS • модуль подключён")
+        if Bundle.main.object(forInfoDictionaryKey:"ForgeCPU") as? String == "HybridAOT" {
+            record("ARM64 • модуль игры установлен")
+        }
         refresh()
     }
     private func receive(_ kind: String, _ value: String) {
@@ -326,7 +330,7 @@ struct PlayHome: View {
                 .navigationTitle("Игры")
             }
             .tabItem { Label("Игры",systemImage:"gamecontroller") }
-            ContentView().tabItem { Label("Компилятор",systemImage:"hammer") }
+            ContentView().environmentObject(library).tabItem { Label("Компилятор",systemImage:"hammer") }
         }
         .tint(.green)
         .onAppear { library.connect(engine) }

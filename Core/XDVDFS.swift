@@ -29,7 +29,14 @@ struct XDVDFS {
         let d = try read(partitionOffset + UInt64(sector)*2048, Int(size))
         var pending = [0], visited = Set<Int>(), result = [Entry]()
         while let i = pending.popLast() {
-            guard i >= 0, i+14 <= d.count, visited.insert(i).inserted else { throw DiscError.invalid }
+            guard i >= 0, i+2 <= d.count, visited.insert(i).inserted else { throw DiscError.invalid }
+            // Xenia GDFX sector padding is a link to the next sector.
+            if d[i] == 255 && d[i+1] == 255 {
+                let next = (i / 2048 + 1) * 2048
+                if i % 2048 != 0 && next < d.count { pending.append(next) }
+                continue
+            }
+            guard i+14 <= d.count else { throw DiscError.invalid }
             let n = Int(d[i+13])
             guard n > 0, i+14+n <= d.count else { throw DiscError.invalid }
             let name = String(decoding: d[(i+14)..<(i+14+n)], as: UTF8.self)

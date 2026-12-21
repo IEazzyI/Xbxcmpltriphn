@@ -1,6 +1,12 @@
-# XboxForge 0.5.8
+# XboxForge 0.6.0
 
 ## XboxForge Play • iPhone and iPad, iOS 26+
+
+**Компилятор → Собрать IPA из ISO или XEX** builds an app for one local game, entirely on the phone. The game remains in Documents. Save the original before replacing any app. Sign the resulting IPA from **XboxForge Play → Сборки**, including the embedded frameworks, with the same identity, entitlements and app ID as the builder. Install over it without deleting the app. Open **Игры** and launch the same disc. The launch log reports the first executed ARM64 block. A different game uses the interpreter. The installed app can build another game.
+
+0.6.0 uses a hybrid CPU. A static compiler inspects the entire CODE section and emits ARM64 leaves for register arithmetic, comparisons, rotates, LR/CTR transfers and branches. Other instructions use the existing XeniOS-backed interpreter. Before entry, check every word against current guest memory, including patched imports. Native code runs only from a framework in the installed bundle. Compilation requires a local ISO or XEX2 file (XEX up to 96 MiB, module up to 64 MiB, generated section up to 256 MiB). No JIT. The unsigned output contains generated code and a PC lookup table for the selected disc. Keep it private.
+
+ReXGlue supplies the branch and interrupt conventions. XenonRecomp informs the block analysis. The disc profile follows NativeiOSPorts. For Far Cry 3 the 457 additional function boundaries from F-Cry3-NX require the exact matching XEX. See Play/Credits.txt for revisions and licenses. Profile matching does not confirm playability. The simulator round trip uses a synthetic executable and a fixture loader. The Apple silicon test links generated machine code into an executable and compares it with the interpreter.
 
 0.5.8 shares reservation tracking across guest CPUs and kernel interlocked operations. A store to the same 128-byte region invalidates a reservation even if the old value is restored. VMX element loads now fill the aligned vector. Spin waits can yield to runnable threads. On title reset the interpreter observes cancellation and a blocked audio callback can leave a single-object wait when the mixer stops.
 
@@ -18,7 +24,7 @@ The **XboxForge Play** workflow produces **XboxForge-NoJIT.ipa**. The experiment
 
 1. Sign the ad-hoc artifact with your own profile. The application requests increased memory and extended virtual addressing. A missing capability can limit large games.
 2. Open the app once. In Files, move an ISO or the entire game folder into **On My iPhone → XboxForge Play**. Leave default.xex and its assets together. Keep GOD packages beside their .data folders. The app plays files in place and scans subfolders, including the older Xbox 360/games location.
-3. Return to **Игры**. If a transfer finishes while the app is already visible, tap **Обновить список игр**. The compiler tab lists ISO, XEX and PPC files under **Файлы XboxForge**.
+3. Return to **Игры**. If a transfer finishes while the app is already visible, tap **Обновить список игр**. The compiler tab lists ISO, XEX and PPC files under **Собрать IPA из ISO или XEX**.
 4. Select the game. The menu opens per-game settings. If execution stops, check the log for the guest PC and instruction word.
 
 The [pinned Xenith source](https://github.com/ibuhs/Xenith/tree/c6332207adb7951a66606db4ed76d0fd3adc2ca2/emulators/xbox360) supplies X360iOS (XeniOS/Xenia) for the game loader, filesystem, XAM and kernel exports, Metal graphics, input and audio. Engine/prepare.py replaces the guest CPU backend, removes the dynamic translator from the execution path and excludes the developer components. The interpreter covers a subset of Xenon, including scalar, floating point, VMX and VMX128 instructions. Reservations, exception handling and FP status are incomplete. Expect slow execution. No retail title has been confirmed playable. The built-in Pulse score runs through the same software CPU. The separate compiler tab still supports ahead-of-time compilation.

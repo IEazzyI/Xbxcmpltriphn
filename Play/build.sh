@@ -15,7 +15,7 @@ mkdir "$app"
 python3 Play/dependencies.py header
 cc=(xcrun --sdk "$platform" clang -target "$target" -isysroot "$sdk")
 swift=(xcrun --sdk "$platform" swiftc -parse-as-library -target "$target" -sdk "$sdk")
-player_sources=(Play/Library.swift Play/LocalFiles.swift)
+player_sources=(Play/Library.swift Play/LocalFiles.swift Play/ForgeGame.swift)
 if [[ "$platform" == iphoneos ]]; then
     python3 Play/dependencies.py stage "$app"
 else
@@ -51,10 +51,14 @@ swiftc -import-objc-header Core/Forge.h Core/*.swift Tools/main.swift "$base/hos
 "${cc[@]}" -c build/pulse.s -o "$base/Pulse.o"
 "${cc[@]}" -std=c++17 -O2 -c Core/Graph.cpp -o "$base/Graph.o"
 "${cc[@]}" -std=c++20 -O2 -c Play/LocalPowerPC.cpp -o "$base/LocalPowerPC.o"
+"${cc[@]}" -std=c++20 -O2 -c Play/StaticPackage.cpp -o "$base/StaticPackage.o"
 "${cc[@]}" -O2 -Ibuild/upstream -fobjc-arc -fmodules -c Play/Bridge.m -o "$base/Bridge.o"
 "${swift[@]}" -O -D FORGE_PLAY -import-objc-header Play/Bridge.h App/*.swift Core/*.swift \
-    Runtime/Runner.swift "${player_sources[@]}" "$base/Graph.o" "$base/Bridge.o" "$base/LocalPowerPC.o" "$base/Pulse.o" \
+    Runtime/Runner.swift "${player_sources[@]}" "$base/Graph.o" "$base/Bridge.o" "$base/LocalPowerPC.o" "$base/Pulse.o" "$base/StaticPackage.o" -lz \
     -lc++ -Xlinker -rpath -Xlinker @executable_path/Frameworks -o "$app/XboxForgePlay"
+cp Play/Profiles.json "$app/"
+"${cc[@]}" -dynamiclib Play/GuestSlot.s -Xlinker -no_adhoc_codesign -install_name @rpath/ForgeGuest.framework/ForgeGuest -o "$base/ForgeGuest"
+python3 Play/template.py "$app" "$base/ForgeGuest"
 plutil -lint "$app/Info.plist"
 if [[ "$platform" == iphoneos ]]; then
     python3 Play/dependencies.py finish "$app"
