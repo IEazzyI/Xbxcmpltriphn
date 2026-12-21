@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstring>
 #include <type_traits>
+#include "Reservations.hpp"
 
 namespace forge {
 
@@ -41,16 +42,21 @@ struct DataFault {
   template<class Context>
   const char* describe(char (&out)[384], const Context& c, uint32_t instruction,
                        const char* fallback) const {
-    if (!detail) return fallback;
+    if (!detail) return fallback ? fallback : "Ошибка выполнения PowerPC";
     char operands[96]{};
-    if ((instruction>>26)==31 && ((instruction>>1)&1023)==151) {
-      unsigned a=(instruction>>16)&31, b=(instruction>>11)&31;
+    unsigned op=instruction>>26, x=(instruction>>1)&1023;
+    unsigned a=(instruction>>16)&31, b=(instruction>>11)&31;
+    if ((op==31 && x!=597 && x!=725) || op==4) {
       if (a) {
         std::snprintf(operands,sizeof(operands),"\nr%u %08X + r%u %08X",
                       a,uint32_t(c.r[a]),b,uint32_t(c.r[b]));
       } else {
         std::snprintf(operands,sizeof(operands),"\nr%u %08X",b,uint32_t(c.r[b]));
       }
+    } else if (a && ((op>=32 && op<=55) || op==58 || op==62)) {
+      int offset=int16_t(instruction & (op>=58 ? 0xfffcu : 0xffffu));
+      std::snprintf(operands,sizeof(operands),"\nr%u %08X %c %X",a,uint32_t(c.r[a]),
+                    offset<0?'-':'+',unsigned(offset<0?-offset:offset));
     }
     std::snprintf(out,sizeof(out),"%s %u Б • %08X\n%s%s\nLR %08X%s%s",
                   store?"Запись":"Чтение",width,address,detail,operands,uint32_t(c.lr),
@@ -65,9 +71,21 @@ template<class Memory>
 struct GuestMemory {
   Memory* memory;
   DataFault fault{};
+  Reservations* shared=nullptr;
+  Reservations::Token token{};
   using Page=decltype(memory->QueryRangeAccess(0,0));
   using BaseHeap=std::remove_pointer_t<decltype(memory->LookupHeap(0))>;
   using Kind=decltype(memory->LookupHeap(0)->heap_type());
+
+  // All physical windows must invalidate the same 128-byte reservation.
+  uint32_t key(uint32_t addr) {
+    if (addr>=0xa0000000u || (addr-0x7f000000u)<0xc80000u) {
+      auto* heap=memory->LookupHeap(addr);
+      if (heap && heap->heap_type()==Kind::kGuestPhysical)
+        return 0xa0000000u + memory->GetPhysicalAddress(addr);
+    }
+    return addr;
+  }
 
   static bool allows(Page p, bool store) {
     return p==Page::kReadWrite || (!store && p==Page::kReadOnly);
@@ -188,6 +206,25 @@ struct GuestMemory {
     }
     Span span;
     if (!translate(addr,n,store,span,page)) return false;
+    // Naturally aligned words in shared queues must never be assembled
+    // from several independently observable byte copies.
+    if (!span.second && !(addr&(n-1)) && (n==1 || n==2 || n==4 || n==8)) {
+      auto access=[&]<class T>(T* p) {
+        if constexpr (store) {
+          T raw=T(__builtin_bswap64(value<<(64-8*sizeof(T))));
+          __atomic_store_n(p,raw,__ATOMIC_RELAXED);
+        } else {
+          value=__builtin_bswap64(uint64_t(__atomic_load_n(p,__ATOMIC_RELAXED)))>>(64-8*sizeof(T));
+        }
+      };
+      switch (n) {
+        case 1: access(span.first); break;
+        case 2: access(reinterpret_cast<uint16_t*>(span.first)); break;
+        case 4: access(reinterpret_cast<uint32_t*>(span.first)); break;
+        case 8: access(reinterpret_cast<uint64_t*>(span.first)); break;
+      }
+      return true;
+    }
     uint64_t packed=0;
     auto* bytes=reinterpret_cast<uint8_t*>(&packed);
     if constexpr (store) {
@@ -206,14 +243,37 @@ struct GuestMemory {
     return transfer<false>(addr,n,value);
   }
   bool write(uint32_t addr,unsigned n,uint64_t value) {
-    return transfer<true>(addr,n,value);
+    if (!transfer<true>(addr,n,value)) return false;
+    if (shared) {
+      shared->written(key(addr));
+      if ((addr&127)+n>128) shared->written(key(addr+n-1));
+    }
+    return true;
+  }
+  bool reserve(uint32_t addr,unsigned n,uint64_t& value) {
+    token={};
+    if ((n!=4 && n!=8) || (addr&(n-1)))
+      return reject(addr,n,false,"Невыровненное резервирование");
+    auto page=memory->QueryRangeAccess(addr,n);
+    Span span;
+    if (!translate(addr,n,false,span,page)) return false;
+    auto generation=shared ? shared->line(key(addr)).load(std::memory_order_acquire) : 0;
+    value=n==4 ? __builtin_bswap32(__atomic_load_n(reinterpret_cast<uint32_t*>(span.first),__ATOMIC_ACQUIRE))
+               : __builtin_bswap64(__atomic_load_n(reinterpret_cast<uint64_t*>(span.first),__ATOMIC_ACQUIRE));
+    token={generation,value,addr,n};
+    return true;
   }
   bool exchange(uint32_t addr,unsigned n,uint64_t old,uint64_t value,bool& ok) {
     ok=false;
+    auto held=token;
+    token={};
     if ((n!=4 && n!=8) || (addr&(n-1)))
       return reject(addr,n,true,"Невыровненная атомарная запись");
+    if (shared && (held.address!=addr || held.width!=n || held.value!=old)) return true;
     Span span;
     if (!translate(addr,n,true,span,memory->QueryRangeAccess(addr,n))) return false;
+    auto* counter=shared ? &shared->line(key(addr)) : nullptr;
+    if (counter && !Reservations::claim(*counter,held.generation)) return true;
     if (n==4) {
       uint32_t expected=__builtin_bswap32(uint32_t(old));
       ok=__atomic_compare_exchange_n(reinterpret_cast<uint32_t*>(span.first),&expected,
@@ -223,6 +283,7 @@ struct GuestMemory {
       ok=__atomic_compare_exchange_n(reinterpret_cast<uint64_t*>(span.first),&expected,
             __builtin_bswap64(value),false,__ATOMIC_SEQ_CST,__ATOMIC_RELAXED);
     }
+    if (counter) Reservations::publish(*counter);
     return true;
   }
 };

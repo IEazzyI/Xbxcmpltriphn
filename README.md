@@ -1,6 +1,10 @@
-# XboxForge 0.5.7
+# XboxForge 0.5.8
 
 ## XboxForge Play • iPhone and iPad, iOS 26+
+
+0.5.8 shares reservation tracking across guest CPUs and kernel interlocked operations. A store to the same 128-byte region invalidates a reservation even if the old value is restored. VMX element loads now fill the aligned vector. Spin waits can yield to runnable threads. On title reset the interpreter observes cancellation and a blocked audio callback can leave a single-object wait when the mixer stops.
+
+**Журнал запуска → Скопировать последний отчёт** keeps the latest PowerPC fault across app restarts, with the failing instruction, guest registers, recent loads and calls. The same details go to the engine log. Tests use synthetic accesses to 3F800004 and 1337F031. The original log lacked instruction words and registers, so the cause of the failure at 836ADD14 still needs confirmation on an iPhone.
 
 0.5.7 delivers guest data access violations to the Xbox kernel's exception dispatcher. A game handler can repair a pointer or mapping and retry the instruction, or resume at another address. The interpreter stops on an unhandled fault, an invalid continuation or a failed retry. The zero page remains protected. The regression uses the reported PC 8384C6D0, LR 83479920 and zero r10 and r11 with synthetic caller instructions and test handlers. Whether the game handles this fault on device is still unknown.
 
@@ -19,7 +23,7 @@ The **XboxForge Play** workflow produces **XboxForge-NoJIT.ipa**. The experiment
 
 The [pinned Xenith source](https://github.com/ibuhs/Xenith/tree/c6332207adb7951a66606db4ed76d0fd3adc2ca2/emulators/xbox360) supplies X360iOS (XeniOS/Xenia) for the game loader, filesystem, XAM and kernel exports, Metal graphics, input and audio. Engine/prepare.py replaces the guest CPU backend, removes the dynamic translator from the execution path and excludes the developer components. The interpreter covers a subset of Xenon, including scalar, floating point, VMX and VMX128 instructions. Reservations, exception handling and FP status are incomplete. Expect slow execution. No retail title has been confirmed playable. The built-in Pulse score runs through the same software CPU. The separate compiler tab still supports ahead-of-time compilation.
 
-Run `c++ -std=c++20 -O2 Tests/PlayerCPU.cpp -o /tmp/ppc && /tmp/ppc` for the portable CPU tests. To package the device app on an Apple silicon Mac with Xcode 26, check out ibuhs/Xenith at the revision in play.yml under build/vendor, then run `bash Engine/build-core.sh && bash Play/build.sh iphoneos` from a clean checkout. The simulator uses an Objective-C fixture to exercise the host contract. It checks the startup scan, file identity for an 8,738,846,720-byte sparse image, nested folders, legacy files, renames and removal. This does not test a physical device or retail disc. It also checks 7,777 rounds of interpreted Pulse against the ahead-of-time ARM64 version. The device framework requires an actual iPhone or iPad.
+Run `c++ -std=c++20 -pthread -O2 Tests/PlayerCPU.cpp -o /tmp/ppc && /tmp/ppc` for the portable CPU tests. To package the device app on an Apple silicon Mac with Xcode 26, check out ibuhs/Xenith at the revision in play.yml under build/vendor, then run `bash Engine/build-core.sh && bash Play/build.sh iphoneos` from a clean checkout. The simulator uses an Objective-C fixture to exercise the host contract. It checks the startup scan, file identity for an 8,738,846,720-byte sparse image, nested folders, legacy files, renames and removal. This does not test a physical device or retail disc. It also checks 7,777 rounds of interpreted Pulse against the ahead-of-time ARM64 version. The device framework requires an actual iPhone or iPad.
 
 ## XboxForge compiler • iOS 17+
 

@@ -74,6 +74,11 @@ struct PowerPC {
     if (reservation && ((reserved^addr) >> 7)==0) reservation=0;
     return bus.write(addr,size,v) || fail("Ошибка записи памяти");
   }
+  void loadRegister(unsigned reg,W addr,U value) {
+    c.r[reg]=value;
+    if constexpr (requires { bus.trace.loadedGpr(reg,pc,addr,W(value)); })
+      bus.trace.loadedGpr(reg,pc,addr,W(value));
+  }
   bool memory(unsigned op, W addr, unsigned d, unsigned a) {
     U v = 0;
     if ((op&1) && !a) return fail("Неверный адрес обновления");
@@ -82,7 +87,7 @@ struct PowerPC {
         if (!read(addr, (op&~1u)==58 ? 8 : (op&~1u)==34 ? 1 : op>=40 && op<=43 ? 2 : 4, v)) return false;
         if (op==42 || op==43) v=U(S(int16_t(v)));
         if (op==60 || op==61) v=sx(v);
-        c.r[d]=v;
+        loadRegister(d,addr,v);
         break;
       case 36: case 38: case 44: case 62:
         if (!write(addr, op==62 || op==63 ? 8 : (op&~1u)==38 ? 1 : (op&~1u)==44 ? 2 : 4, c.r[d]))
@@ -223,7 +228,7 @@ struct PowerPC {
         U words[32];
         W addr=W(base+si);
         for (unsigned n=d;n<32;++n,addr+=4) if (!read(addr,4,words[n])) return false;
-        for (unsigned n=d;n<32;++n) c.r[n]=words[n];
+        for (unsigned n=d;n<32;++n) loadRegister(n,W(base+si)+(n-d)*4,words[n]);
         break;
       }
       case 47: {
@@ -285,13 +290,23 @@ struct PowerPC {
           default: return fail("Неизвестный регистр SPR");
         }
         return true;
-      case 20: case 84:
+      case 20: case 84: {
         reservation=x==20?4:8;
         reserved=addr;
-        if ((addr&(reservation-1)) || !read(addr,reservation,expected))
+        bool valid=false;
+        if constexpr (requires { bus.reserve(addr,reservation,expected); }) {
+          valid=bus.reserve(addr,reservation,expected);
+          if constexpr (requires { bus.trace.loaded(addr); }) {
+            if (valid) bus.trace.loaded(addr);
+          }
+        } else valid=!(addr&(reservation-1)) && read(addr,reservation,expected);
+        if (!valid) {
+          reservation=0;
           return fail("Ошибка резервирования памяти");
-        c.r[d]=expected;
+        }
+        loadRegister(d,addr,expected);
         return true;
+      }
       case 150: case 214: {
         bool ok=false;
         if (reservation==(x==150?4u:8u) && addr==reserved &&
@@ -321,7 +336,7 @@ struct PowerPC {
       case 983: return write(addr,4,W(std::bit_cast<U>(c.f[d])));
       case 534: case 790: case 532:
         if (!read(addr,x==534?4:x==790?2:8,v)) return false;
-        c.r[d]=x==534?__builtin_bswap32(W(v)):x==790?__builtin_bswap16(uint16_t(v)):__builtin_bswap64(v);
+        loadRegister(d,addr,x==534?__builtin_bswap32(W(v)):x==790?__builtin_bswap16(uint16_t(v)):__builtin_bswap64(v));
         return true;
       case 662: return write(addr,4,__builtin_bswap32(W(D)));
       case 918: return write(addr,2,__builtin_bswap16(uint16_t(D)));
@@ -338,7 +353,7 @@ struct PowerPC {
             words[i/4]|=W(v)<<s;
           } else if (!write(addr+i,1,c.r[(d+i/4)&31]>>s)) return false;
         }
-        if (x<640) for (unsigned i=0;i<(n+3)/4;++i) c.r[(d+i)&31]=words[i];
+        if (x<640) for (unsigned i=0;i<(n+3)/4;++i) loadRegister((d+i)&31,addr+4*i,words[i]);
         return true;
       }
       case 6: case 7: case 38: case 39: case 71: case 103: case 135: case 167:
@@ -355,7 +370,12 @@ struct PowerPC {
       case 284: v=~(D^B); break;
       case 316: v=D^B; break;
       case 412: v=D|~B; break;
-      case 444: v=D|B; break;
+      case 444:
+        if constexpr (requires { bus.spin(pc); }) {
+          if (word==0x7ffffb78 || word==0x7c210b78) bus.spin(pc);
+        }
+        v=D|B;
+        break;
       case 476: v=~(D&B); break;
       case 536: v=(B&32)?0:W(D)>>(B&31); break;
       case 539: v=(B&64)?0:D>>(B&63); break;
@@ -489,7 +509,9 @@ struct PowerPC {
       else n-=offset;
     } else {
       auto kind=x&96;
-      n=kind==0?1:kind==32?2:kind==64?4:16;
+      // Xenon element loads populate the complete aligned quadword. An
+      // element store still writes only the addressed byte, half or word.
+      n=!store?16:kind==0?1:kind==32?2:kind==64?4:16;
       addr&=~(n-1);
       first=addr&15;
     }

@@ -10,6 +10,7 @@ namespace forge {
 struct GuestTrace {
   using W=uint32_t;
   struct Step { W pc,word,r3,r10,r11,source; };
+  struct Load { W pc,address,value; bool seen; };
   struct Call { W pc,target,r3,r4,r5; };
   struct Import { W pc,lr,input,result; char name[48]; };
   template<class T,unsigned N> struct History {
@@ -28,8 +29,12 @@ struct GuestTrace {
   History<Step,32> steps;
   History<Call,6> calls;
   History<Import,6> imports;
+  std::array<Load,32> loads{};
   W source=UINT32_MAX;
   void loaded(W address) { source=address; }
+  void loadedGpr(unsigned reg,W pc,W address,W value) {
+    loads[reg]={pc,address,value,true};
+  }
   template<class Context>
   void executed(W pc,W word,W next,const Context& c) {
     steps.push()={pc,word,W(c.r[3]),W(c.r[10]),W(c.r[11]),source};
@@ -51,17 +56,29 @@ struct GuestTrace {
     }
   }
 
-  template<class Context> std::string report(const Context& c) const {
+  template<class Context> std::string report(const Context& c,W instruction=0) const {
     std::string out;
     out.reserve(3200);
     char line[192];
-    std::snprintf(line,sizeof(line),"CR %08X CTR %08X XER %08X\nr1 %08X r13 %08X",
-                  W(c.cr()),W(c.ctr),W(c.xer()),W(c.r[1]),W(c.r[13]));
+    std::snprintf(line,sizeof(line),"CR %08X CTR %08X XER %08X",
+                  W(c.cr()),W(c.ctr),W(c.xer()));
     out+=line;
-    for (unsigned r=3;r<=12;++r) {
-      std::snprintf(line,sizeof(line),"%cr%u %08X",r==3 || r==8 ? '\n':' ',r,W(c.r[r]));
+    for (unsigned r=0;r<32;++r) {
+      std::snprintf(line,sizeof(line),"%cr%u %08X",r%4==0 ? '\n':' ',r,W(c.r[r]));
       out+=line;
     }
+    // Distinguish a loaded address from a constant or an arithmetic result.
+    // This is the last memory load, not necessarily the last writer.
+    auto lastLoad=[&](unsigned reg) {
+      const auto& load=loads[reg];
+      if (!load.seen) return;
+      std::snprintf(line,sizeof(line),"\nПоследнее чтение r%u • PC %08X [%08X] = %08X",
+                    reg,load.pc,load.address,load.value);
+      out+=line;
+    };
+    unsigned a=instruction>>16&31,b=instruction>>11&31,op=instruction>>26;
+    if (a) lastLoad(a);
+    if ((op==31 || op==4) && (!a || a!=b)) lastLoad(b);
     if (imports.count) out+="\nЯдро • PC LR r3 до и после";
     imports.each([&](const Import& e){
       std::snprintf(line,sizeof(line),"\n%08X %08X %08X>%08X %s",e.pc,e.lr,e.input,e.result,e.name);

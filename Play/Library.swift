@@ -74,6 +74,7 @@ private func checkIndexedStore() -> Bool {
     @Published private(set) var state = "Подключение XeniOS…"
     @Published private(set) var running = false
     @Published private(set) var log = [String]()
+    @Published private(set) var lastReport = UserDefaults.standard.string(forKey:"XboxForge.Play.powerPCReport")
     @Published var error: String?
     private var engine: XFEngine?
     private var scanning = false
@@ -117,7 +118,7 @@ private func checkIndexedStore() -> Bool {
     }
 
     private func record(_ line: String) {
-        log.append(String(line.prefix(line.hasPrefix("PowerPC •") ? 4096 : 600)))
+        log.append(String(line.prefix(line.hasPrefix("PowerPC •") ? 6144 : 600)))
         if log.count > 80 { log.removeFirst(log.count-80) }
     }
     func connect(_ core: XFEngine) {
@@ -153,6 +154,12 @@ private func checkIndexedStore() -> Bool {
             record("Возврат в библиотеку")
             refresh()
         case "error":
+            if value.hasPrefix("PowerPC •"), value.contains("\n\n") {
+                let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""
+                let header = "XboxForge Play \(version) • " + Date().formatted(date:.abbreviated,time:.standard)
+                lastReport = header + "\n" + String(value.prefix(6144))
+                UserDefaults.standard.set(lastReport,forKey:"XboxForge.Play.powerPCReport")
+            }
             error = value
             if log.last != value { record(value) }
             if engine?.active != true {
@@ -301,6 +308,11 @@ struct PlayHome: View {
                     Section {
                         NavigationLink("Журнал запуска") {
                             List {
+                                if let report = library.lastReport {
+                                    Button("Скопировать последний отчёт") { UIPasteboard.general.string = report }
+                                    Text(report.components(separatedBy:"\n\n").first ?? report)
+                                        .font(.system(.caption,design:.monospaced)).textSelection(.enabled)
+                                }
                                 let text = library.log.joined(separator:"\n")
                                 Text(text).font(.system(.footnote,design:.monospaced)).textSelection(.enabled)
                                     .fixedSize(horizontal:false,vertical:true)

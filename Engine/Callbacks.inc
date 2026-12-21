@@ -1,3 +1,17 @@
+  // Lifetime is exactly one Processor. A reset can never cancel the next title.
+  forge::Reservations reservations;
+  std::atomic<bool> stopping{false};
+  void RequestStop() { stopping.store(true,std::memory_order_release); }
+  bool Stopping() const { return stopping.load(std::memory_order_acquire); }
+  void* AllocThreadData() override { return new forge::Reservations::Token{}; }
+  void FreeThreadData(void* data) override {
+    delete static_cast<forge::Reservations::Token*>(data);
+  }
+  uint32_t ReservedLoad32(ppc::PPCContext*,uint32_t) override;
+  uint64_t ReservedLoad64(ppc::PPCContext*,uint32_t) override;
+  bool ReservedStore32(ppc::PPCContext*,uint32_t,uint32_t) override;
+  bool ReservedStore64(ppc::PPCContext*,uint32_t,uint64_t) override;
+
   // Xenia points the guest's kernel object descriptors at these addresses.
   // Store signed host handlers in a private table. A guest can select a slot,
   // never supply the native target or its opaque arguments.

@@ -1,4 +1,7 @@
 #include "xenia/base/clock.h"
+#include "xenia/base/logging.h"
+#include "xenia/base/mutex.h"
+#include "xenia/cpu/backend/AudioCallback.hpp"
 #include "xenia/cpu/backend/PowerPC.hpp"
 #include "xenia/cpu/backend/GuestTrace.hpp"
 #include "xenia/cpu/export_resolver.h"
@@ -27,11 +30,59 @@ static void ForgeEvent(unsigned kind, unsigned pc, unsigned word, const char* te
 
 namespace xe::cpu::backend {
 namespace {
+// Kernel helpers doing interlocked updates participate in the same
+// reservations as guest lwarx/ldarx. Their token follows the guest thread.
+template<class T>
+T KernelLoad(NullBackend& backend,ppc::PPCContext* ctx,uint32_t address) {
+  auto* thread=ctx->thread_state;
+  forge::GuestMemory<xe::Memory> bus{thread->memory()};
+  bus.shared=&backend.reservations;
+  uint64_t value=0;
+  bool loaded=bus.reserve(address,sizeof(T),value);
+  *static_cast<forge::Reservations::Token*>(thread->backend_data())=bus.token;
+  if (!loaded) XELOGE("PowerPC kernel reserve failed at {:08X}",address);
+  return T(value);
+}
+template<class T>
+bool KernelStore(NullBackend& backend,ppc::PPCContext* ctx,uint32_t address,T value) {
+  auto* thread=ctx->thread_state;
+  auto& held=*static_cast<forge::Reservations::Token*>(thread->backend_data());
+  forge::GuestMemory<xe::Memory> bus{thread->memory()};
+  bus.shared=&backend.reservations;
+  bus.token=held;
+  held={};
+  bool ok=false;
+  return bus.exchange(address,sizeof(T),bus.token.value,value,ok) && ok;
+}
+} // namespace
+
+uint32_t NullBackend::ReservedLoad32(ppc::PPCContext* c,uint32_t a) {
+  return KernelLoad<uint32_t>(*this,c,a);
+}
+uint64_t NullBackend::ReservedLoad64(ppc::PPCContext* c,uint32_t a) {
+  return KernelLoad<uint64_t>(*this,c,a);
+}
+bool NullBackend::ReservedStore32(ppc::PPCContext* c,uint32_t a,uint32_t v) {
+  return KernelStore(*this,c,a,v);
+}
+bool NullBackend::ReservedStore64(ppc::PPCContext* c,uint32_t a,uint64_t v) {
+  return KernelStore(*this,c,a,v);
+}
+
+namespace {
 struct GuestBus : forge::GuestMemory<xe::Memory> {
   ThreadState* thread;
+  NullBackend* backend;
   uint8_t* page = nullptr;
   uint32_t tag = 0;
+  unsigned spins=0;
   forge::GuestTrace trace{};
+  explicit GuestBus(ThreadState* state)
+      : forge::GuestMemory<xe::Memory>{state->memory()}, thread(state),
+        backend(static_cast<NullBackend*>(state->processor()->backend())) {
+    shared=&backend->reservations;
+  }
+  bool stopping() const { return backend->Stopping() || forge::AudioCallback::cancelled(); }
 
   bool fetch(uint32_t addr, uint32_t& word) {
     if (addr-0x80000000u < 0x40000u) {
@@ -52,7 +103,7 @@ struct GuestBus : forge::GuestMemory<xe::Memory> {
     ForgeEvent(1,pc,word,"выполнена первая инструкция");
   }
   uint32_t resumeDataFault(uint32_t pc,uint32_t word,bool exhausted) {
-    if (!fault.accessViolation) return 0;
+    if (!fault.accessViolation || stopping()) return 0;
     // Guest exception filters can call back into the interpreter, change
     // mappings and replace the register state. Never reuse the old page.
     page=nullptr;
@@ -67,9 +118,9 @@ struct GuestBus : forge::GuestMemory<xe::Memory> {
     return next;
   }
   bool system(uint32_t pc) {
+    if (stopping()) return false;
     if (pc-0x80000000u < 0x40000u) {
       page=nullptr;
-      auto backend=static_cast<NullBackend*>(thread->processor()->backend());
       return backend->InvokeCallback(pc,thread->context());
     }
     Function* target = thread->processor()->LookupFunction(pc);
@@ -90,17 +141,29 @@ struct GuestBus : forge::GuestMemory<xe::Memory> {
       handler(ctx, ctx->kernel_state);
       trace.returned(pc,lr,input,uint32_t(ctx->r[3]),nullptr);
     }
+    if (stopping()) return false;
     ForgeEvent(2,pc,0x44000042,"возврат из системного вызова Xbox 360");
     return true;
   }
   uint64_t ticks() { return Clock::QueryGuestTickCount(); }
+  void spin(uint32_t pc) {
+    if ((++spins&15) || !spin_wait_release_handler || stopping() ||
+        xe::global_critical_region::is_held_by_current_thread()) return;
+    page=nullptr;
+    auto* ctx=thread->context();
+    ctx->last_safepoint_pc=pc;
+    spin_wait_release_handler(ctx,1000);
+  }
   bool poll(uint32_t pc) {
+    if (stopping()) return false;
     auto ctx = thread->context();
     page = nullptr;
     ctx->last_safepoint_pc = pc;
-    if (__atomic_load_n(&ctx->preempt_requested, __ATOMIC_ACQUIRE) && preempt_yield_handler)
+    // The scheduler re-arms this byte when the guest cannot yield yet.
+    if (__atomic_load_n(&ctx->preempt_requested, __ATOMIC_ACQUIRE) && preempt_yield_handler &&
+        __atomic_exchange_n(&ctx->preempt_requested,0,__ATOMIC_ACQ_REL))
       preempt_yield_handler(ctx);
-    return true;
+    return !stopping();
   }
 };
 class InterpretedFunction final : public GuestFunction {
@@ -110,14 +173,19 @@ class InterpretedFunction final : public GuestFunction {
   size_t machine_code_length() const override { return 0; }
 
   bool CallImpl(ThreadState* thread, uint32_t return_address) override {
-    GuestBus bus{{thread->memory()},thread};
+    GuestBus bus(thread);
     forge::PowerPC<ppc::PPCContext, GuestBus> cpu{*thread->context(), bus};
     if (cpu.run(address(), return_address)) return true;
+    if (bus.stopping()) return false;
     char summary[384];
     auto& ctx=*thread->context();
     std::string report=bus.fault.describe(summary,ctx,cpu.word,cpu.error);
     report+="\n\n";
-    report+=bus.trace.report(ctx);
+    char identity[80];
+    std::snprintf(identity,sizeof(identity),"Поток %08X • вход %08X\n",thread->thread_id(),address());
+    report+=identity;
+    report+=bus.trace.report(ctx,cpu.word);
+    XELOGE("XboxForge PowerPC PC {:08X} | {:08X}\n{}",cpu.pc,cpu.word,report);
     ForgeEvent(4,cpu.pc,cpu.word,report.c_str());
     return false;
   }

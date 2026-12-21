@@ -27,6 +27,16 @@ def edit(path, *changes):
 (source/"cmake/ios/X360iOS.cmake").write_text("")
 edit(source/"cmake/ios/App.cmake", ("  xenia-cpu-backend-a64\n", ""))
 edit(xe/"emulator.cc",
+     ('  XELOGI("ResetTitle: stopping title and resetting kernel");',
+      '  XELOGI("ResetTitle: stopping title and resetting kernel");\n'
+      '  if (processor_ && processor_->backend()) {\n'
+      '    static_cast<xe::cpu::backend::NullBackend*>(processor_->backend())->RequestStop();\n'
+      '  }'),
+     ('  XELOGI("Emulator::Shutdown: starting teardown");',
+      '  XELOGI("Emulator::Shutdown: starting teardown");\n'
+      '  if (processor_ && processor_->backend()) {\n'
+      '    static_cast<xe::cpu::backend::NullBackend*>(processor_->backend())->RequestStop();\n'
+      '  }'),
      (("  std::unique_ptr<xe::cpu::backend::Backend> backend;",
        '  XELOGI("{}: Initializing Processor...'),
       '  auto backend = std::make_unique<xe::cpu::backend::NullBackend>();\n'
@@ -46,11 +56,56 @@ edit(xe/"cpu/ppc/ppc_frontend.cc",
       "  return true;"))
 backend = xe/"cpu/backend"
 edit(backend/"null_backend.h",
-     ('#include "xenia/cpu/backend/backend.h"', '#include "xenia/cpu/backend/backend.h"\n#include <map>\n#include <mutex>'),
+     ('#include "xenia/cpu/backend/backend.h"', '#include "xenia/cpu/backend/backend.h"\n'
+      '#include "xenia/cpu/backend/Reservations.hpp"\n#include <map>\n#include <mutex>'),
      (' public:', ' public:\n  using Backend::CreateGuestTrampoline;\n' + (engine/"Callbacks.inc").read_text()),
      ('return "null";', 'return "interpreter";'))
 for h in engine.glob("*.hpp"):
     shutil.copyfile(h, backend/h.name)
+# A guest spin hint must observe the same scheduling constraints as a
+# preemption. In user mode r13 may point at arbitrary guest thread data.
+edit(xe/"kernel/guest_scheduler.cc",
+     ('    self->kernel_state()->guest_scheduler()->ReleaseCoreInSpinWait(sleep_ns);',
+      '''    auto* scheduler = self->kernel_state()->guest_scheduler();
+    if (scheduler->freezer() == self || scheduler->shutting_down()) return;
+    const bool user = self->user_mode() && self->user_mode()->in_user_code;
+    if (!user) {
+      auto* ctx = self->thread_state()->context();
+      auto* kpcr = ctx->TranslateVirtualGPR<X_KPCR*>(ctx->r[13]);
+      if (kpcr->current_irql >= 2) return;
+    }
+    if (user) self->SaveInterruptedUserCr();
+    scheduler->ReleaseCoreInSpinWait(sleep_ns);
+    if (user) self->RestoreInterruptedUserCr();'''))
+# ResetTitle joins the host mixer before tearing down the guest scheduler.
+# A callback may be waiting on a lock owned by the faulted guest. Keep every
+# normal wait intact, including the join performed by StopWorker itself.
+audio_scope = '#include "xenia/cpu/backend/AudioCallback.hpp"\n'
+edit(xe/"apu/audio_system.cc",
+     ('#include "xenia/apu/audio_system.h"', audio_scope+'#include "xenia/apu/audio_system.h"'),
+     ('      uint64_t args[] = {client_callback_arg};',
+      '      forge::AudioCallback callback_scope(worker_running_);\n'
+      '      uint64_t args[] = {client_callback_arg};'))
+edit(xe/"kernel/xobject.cc",
+     ('#include "xenia/kernel/xobject.h"', audio_scope+'#include "xenia/kernel/xobject.h"'),
+     ('    if (infinite) {\n      // Infinite host wait,',
+      '''    if (infinite && forge::AudioCallback::current()) {
+      do {
+        if (forge::AudioCallback::cancelled()) {
+          WaitExit(kthread, X_STATUS_TIMEOUT);
+          return X_STATUS_TIMEOUT;
+        }
+        result = xe::threading::Wait(wait_handle, alertable != 0, std::chrono::milliseconds(25));
+      } while (result == xe::threading::WaitResult::kTimeout);
+    } else if (infinite) {
+      // Infinite host wait,'''))
+edit(xe/"kernel/xboxkrnl/xboxkrnl_rtl.cc",
+     ('#include "xenia/base/atomic.h"', audio_scope+'#include "xenia/base/atomic.h"'),
+     ('    xeKeWaitForSingleObject(reinterpret_cast<void*>(cs.host_address()), 8, 0, 0,\n'
+      '                            nullptr);',
+      '    auto result = xeKeWaitForSingleObject(reinterpret_cast<void*>(cs.host_address()), 8, 0, 0,\n'
+      '                                          nullptr);\n'
+      '    if (result == X_STATUS_TIMEOUT && forge::AudioCallback::cancelled()) return;'))
 edit(backend/"null_backend.cc",
      ("namespace xe {", (engine/"Interpreter.inc").read_text()+"\nnamespace xe {"),
      ("  return nullptr;\n}", "  return std::make_unique<InterpretedFunction>(module, address);\n}"))

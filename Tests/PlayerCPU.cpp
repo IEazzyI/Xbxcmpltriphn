@@ -60,6 +60,7 @@ struct InstructionBus : Ram {
 
 #include "PlayerMemory.hpp"
 #include "PlayerFaults.hpp"
+#include "PlayerConcurrency.hpp"
 
 static void testPackedVectors() {
   Context c;
@@ -260,6 +261,10 @@ static void testIntegerVectors() {
 int main() {
   memory_test::test();
   memory_test::testFaults();
+  memory_test::testSharedQueues();
+  memory_test::testAudioCallback();
+  memory_test::testElementTransfers();
+  memory_test::testPointerFault();
   testIntegerVectors();
   testPackedVectors();
   Context c;
