@@ -1,0 +1,7 @@
+/SDK/
+/build/
+*.zip
+*.ipa
+*.o
+.DS_Store
+__pycache__/

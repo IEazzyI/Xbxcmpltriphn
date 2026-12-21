@@ -1,0 +1,35 @@
+name: RePower for iPhone
+on:
+  push:
+    branches: [repower-ios]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: repower-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: rexglue/rexglue-sdk
+          ref: 0a5135fadf3befbf7782a7417cef68c730c5b443
+          path: SDK
+          persist-credentials: false
+      - name: Prepare ReXGlue
+        run: |
+          echo "DEVELOPER_DIR=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer" >> "$GITHUB_ENV"
+          git -C SDK submodule update --init --depth 1 thirdparty/simde thirdparty/libmspack thirdparty/excrypt
+          python3 Build/prepare.py SDK build/stage
+      - name: Build compiler for Apple silicon
+        run: python3 Build/compile.py macosx
+      - name: Test PowerPC to C++ to ARM64
+        run: bash Tests/check.sh
+      - name: Build compiler for iOS
+        run: python3 Build/compile.py iphoneos
