@@ -10,7 +10,7 @@ using Word=uint32_t;
 using Bytes=std::vector<uint8_t>;
 using Path=std::filesystem::path;
 using Span=std::span<const uint8_t>;
-inline void check(bool value,const std::string& reason) {
+template<class T> inline void check(bool value,const T& reason) {
   if(!value) throw std::runtime_error(reason);
 }
 inline Word be(Span bytes,size_t i) {

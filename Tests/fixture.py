@@ -24,7 +24,7 @@ word(0x20c,0x10000000,0x82000000)
 word(0x280,2,0x13)
 word(0x29c,0x11)
 image=bytearray(8192)
-image[:2]=b'MZ'
+image[:4]=b'MZ\x90\0'
 struct.pack_into('<I',image,60,128)
 struct.pack_into('<4sHHIIIHH',image,128,b'PE\0\0',0x1f2,1,0,0,0,224,0x102)
 struct.pack_into('<H',image,152,0x10b)
