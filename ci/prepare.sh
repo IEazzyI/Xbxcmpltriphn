@@ -1,0 +1,25 @@
+#!/bin/bash
+# Clone the pinned upstream sources. Nothing from them is stored in this repository.
+set -euo pipefail
+FC3_REV=8ea59d291406381c924b251c9696a77e2ee0d2e1
+SDK_REV=0834472ee354e10b90555019c89a921dc14369f0
+mkdir -p work && cd work
+
+git init -q fc3
+git -C fc3 fetch -q --depth 1 https://github.com/SrishantKumar/FarCry3Apple.git "$FC3_REV"
+git -C fc3 checkout -q FETCH_HEAD
+
+git clone -q --depth 1 --branch v0.13.1 https://github.com/rexglue/rexglue-sdk.git sdk
+test "$(git -C sdk rev-parse HEAD)" = "$SDK_REV"
+git -C sdk submodule update --init --depth 1 --jobs 4
+# Unpatched copy for the code generator that runs on the Mac itself.
+cp -R sdk sdk-host
+for patch in fc3/tools/rexglue-0.13.1-*.patch fc3/ios/rexglue-ios.patch; do
+  git -C sdk apply "$PWD/$patch"
+done
+
+curl -fL --retry 2 -o MoltenVK-ios.tar \
+  https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.1/MoltenVK-ios.tar
+mkdir -p fc3/build/ios-vulkan
+tar xf MoltenVK-ios.tar -C fc3/build/ios-vulkan
+rm MoltenVK-ios.tar

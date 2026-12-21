@@ -1,0 +1,19 @@
+name: 1. Check iPhone engine build
+on:
+  workflow_dispatch:
+  push:
+    paths: [ci/**, .github/workflows/runtime.yml]
+jobs:
+  runtime:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew list ninja >/dev/null 2>&1 || brew install ninja
+      - run: bash ci/prepare.sh
+      - name: Build ReXGlue for iPhone
+        run: |
+          cmake -G Ninja -S ci/runtime -B work/runtime-build -DFC3_SDK="$PWD/work/sdk" \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 -DCMAKE_BUILD_TYPE=Release
+          cmake --build work/runtime-build --target fc3runtime
