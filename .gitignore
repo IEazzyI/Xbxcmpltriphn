@@ -1,7 +1,0 @@
-build/
-dist/
-*.ipa
-*.iso
-*.xex
-*.ppc
-.DS_Store
