@@ -18,7 +18,11 @@ jobs:
             exit 1
           fi
           mkdir -p work/input
-          gh release download game -p default.xex -D work/input
+          gh release download game -p '*.xex' -p '*.zip' -D work/input
+          for z in work/input/*.zip; do
+            [ -f "$z" ] && unzip -joq "$z" '*.xex' -d work/input
+          done
+          test -f work/input/default.xex || { echo '::error::Attach default.xex or a zip with it.'; exit 1; }
           shasum -a 256 work/input/default.xex
       - run: brew list ninja >/dev/null 2>&1 || brew install ninja
       - run: bash ci/prepare.sh
