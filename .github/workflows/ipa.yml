@@ -32,6 +32,9 @@ jobs:
       - run: bash ci/prepare.sh
       - name: Build the code generator
         run: |
+          # The SDK insists on a desktop Vulkan and MoltenVK even for the code generator.
+          brew install molten-vk vulkan-loader vulkan-headers
+          export VULKAN_SDK="$(brew --prefix)"
           cmake -G Ninja -S work/sdk-host -B work/host -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_BUILD_TYPE=Release -DREXGLUE_BUILD_TESTS=OFF -DREXGLUE_ENABLE_TRACY=OFF
           cmake --build work/host --target rexglue
