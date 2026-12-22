@@ -3,3 +3,4 @@ dist/
 *.xex
 *.iso
 *.ipa
+build/

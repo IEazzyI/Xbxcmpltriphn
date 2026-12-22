@@ -1,0 +1,28 @@
+name: 0. Build ISO extractor IPA
+on:
+  workflow_dispatch:
+  push:
+    paths: [extractor/**, .github/workflows/extractor.yml]
+permissions:
+  contents: write
+jobs:
+  extractor:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test disc reading
+        run: |
+          swiftc -swift-version 5 extractor/XDVDFS.swift extractor/main.swift -o /tmp/disctest
+          python3 extractor/test.py /tmp/disctest
+      - run: bash extractor/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: XEXExtractor-unsigned-ipa
+          path: dist/XEXExtractor-unsigned.ipa
+      - name: Publish a direct download link (no game data inside)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view extractor >/dev/null 2>&1 || gh release create extractor --title "XEX Extractor" --notes "Unsigned IPA. Sign before installing."
+          gh release upload extractor dist/XEXExtractor-unsigned.ipa --clobber
