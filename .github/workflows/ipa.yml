@@ -8,16 +8,15 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 350
     steps:
-      - name: Refuse to run in a public repository
-        if: ${{ !github.event.repository.private }}
-        run: |
-          echo "::error::Make the repository private first. The IPA contains game code."
-          exit 1
       - uses: actions/checkout@v4
       - name: Get your default.xex (draft release with tag "game")
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [ "$(gh release view game --json isDraft -q .isDraft)" != "true" ]; then
+            echo '::error::The release "game" must exist and stay a draft (do not publish it).'
+            exit 1
+          fi
           mkdir -p work/input
           gh release download game -p default.xex -D work/input
           shasum -a 256 work/input/default.xex
@@ -33,7 +32,7 @@ jobs:
           mkdir -p work/fc3/assets
           cp work/input/default.xex work/fc3/assets/
           tool=$(find work/sdk-host/out work/host -type f -name rexglue -perm +111 | head -1)
-          cd work/fc3 && "$GITHUB_WORKSPACE/$tool" codegen FarCry3_manifest.toml
+          cd work/fc3 && bash "$GITHUB_WORKSPACE/ci/quiet.sh" "$GITHUB_WORKSPACE/$tool" codegen FarCry3_manifest.toml
       - name: Build the app
         run: |
           python3 ci/adapt.py work/fc3
@@ -41,11 +40,11 @@ jobs:
           mv work/sdk work/fc3/build/ios-sdk-source
           cmake -G Ninja -S work/fc3/ios -B work/fc3/build/iphone-device \
             -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT=iphoneos \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 -DCMAKE_BUILD_TYPE=Release
-          cmake --build work/fc3/build/iphone-device --target FarCry3Mobile
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_FLAGS=-fno-caret-diagnostics
+          bash ci/quiet.sh cmake --build work/fc3/build/iphone-device --target FarCry3Mobile
           bash ci/package.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: FarCry3-unsigned-ipa
-          path: dist/FarCry3-unsigned.ipa
-          retention-days: 7
+      - name: Put the IPA into your private draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload game dist/FarCry3-unsigned.ipa --clobber
