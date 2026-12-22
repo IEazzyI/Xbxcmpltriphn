@@ -9,7 +9,7 @@ import plistlib, sys
 plistlib.dump({
     "CFBundleName": "XEX Extractor", "CFBundleDisplayName": "XEX Extractor",
     "CFBundleExecutable": "XEXExtractor", "CFBundleIdentifier": "local.eazzy.xexextractor",
-    "CFBundlePackageType": "APPL", "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0",
+    "CFBundlePackageType": "APPL", "CFBundleVersion": "2", "CFBundleShortVersionString": "1.1",
     "CFBundleSupportedPlatforms": ["iPhoneOS"], "MinimumOSVersion": "17.0",
     "UIDeviceFamily": [1, 2], "LSRequiresIPhoneOS": True, "UILaunchScreen": {},
     "UIFileSharingEnabled": True, "LSSupportsOpeningDocumentsInPlace": True,
