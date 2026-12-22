@@ -13,12 +13,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$(gh release view game --json isDraft -q .isDraft)" != "true" ]; then
-            echo '::error::The release "game" must exist and stay a draft (do not publish it).'
+          # Any capitalisation of "game"; only a draft is accepted.
+          TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '[.[] | select(.draft and (.tag_name | ascii_downcase) == "game")][0].tag_name // empty')
+          if [ -z "$TAG" ]; then
+            echo '::error::No draft release with tag "game" (save it as a draft, do not publish).'
             exit 1
           fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
           mkdir -p work/input
-          gh release download game -p '*.xex' -p '*.zip' -D work/input
+          gh release download "$TAG" -p '*.xex' -p '*.zip' -D work/input
           for z in work/input/*.zip; do
             [ -f "$z" ] && unzip -joq "$z" '*.xex' -d work/input
           done
@@ -51,4 +55,4 @@ jobs:
       - name: Put the IPA into your private draft release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload game dist/FarCry3-unsigned.ipa --clobber
+        run: gh release upload "$TAG" dist/FarCry3-unsigned.ipa --clobber
