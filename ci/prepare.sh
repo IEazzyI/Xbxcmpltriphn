@@ -18,6 +18,11 @@ for patch in fc3/tools/rexglue-0.13.1-*.patch fc3/ios/rexglue-ios.patch; do
   git -C sdk apply "$PWD/$patch"
 done
 
+# REX_PLATFORM_MAC is also true on iPhone, where the video driver is UIKit, not Cocoa.
+ui=sdk/src/ui/sdl3/sdl3_ui_driver.cpp
+test "$(grep -c 'driver = "cocoa";' "$ui")" = 1
+sed -i.bak 's/driver = "cocoa";/driver = TARGET_OS_IOS ? "uikit" : "cocoa";/' "$ui"
+
 curl -fL --retry 2 -o MoltenVK-ios.tar \
   https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.1/MoltenVK-ios.tar
 mkdir -p fc3/build/ios-vulkan
