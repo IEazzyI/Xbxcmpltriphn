@@ -15,5 +15,6 @@ jobs:
         run: |
           cmake -G Ninja -S ci/runtime -B work/runtime-build -DFC3_SDK="$PWD/work/sdk" \
             -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT=iphoneos \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 -DCMAKE_BUILD_TYPE=Release
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SHARED_LINKER_FLAGS='-framework CoreFoundation'
           cmake --build work/runtime-build --target fc3runtime

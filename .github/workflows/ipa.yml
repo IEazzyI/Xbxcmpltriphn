@@ -52,7 +52,8 @@ jobs:
           cmake -G Ninja -S work/fc3/ios -B work/fc3/build/iphone-device \
             -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT=iphoneos \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_CXX_FLAGS=-fno-caret-diagnostics
+            -DCMAKE_CXX_FLAGS=-fno-caret-diagnostics \
+            -DCMAKE_SHARED_LINKER_FLAGS='-framework CoreFoundation'
           bash ci/quiet.sh cmake --build work/fc3/build/iphone-device --target FarCry3Mobile
           bash ci/package.sh
       - name: Put the IPA into your private draft release

@@ -16,7 +16,15 @@ def replace(old, new):
 replace('std::filesystem::path(home) / "Library/Application Support/FarCry3";',
         'std::filesystem::path(home) / "Documents/FarCry3";')
 replace('(resources / "game-performance").string());',
-        '(std::filesystem::path(std::getenv("HOME")) / "Documents/game").string());')
+        '[] {\n'
+        '          const auto docs = std::filesystem::path(std::getenv("HOME")) / "Documents";\n'
+        '          // Accept the folder next to the logs too.\n'
+        '          for (const char* name : {"game", "FarCry3/game"}) {\n'
+        '            std::error_code ec;\n'
+        '            if (std::filesystem::exists(docs / name / "default.xex", ec)) return (docs / name).string();\n'
+        '          }\n'
+        '          return (docs / "game").string();\n'
+        '        }());')
 # Start a log in Documents before anything else runs, so early failures are visible in Files.
 text += r'''
 #if defined(__APPLE__) && TARGET_OS_IOS

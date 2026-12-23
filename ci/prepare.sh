@@ -23,6 +23,9 @@ ui=sdk/src/ui/sdl3/sdl3_ui_driver.cpp
 test "$(grep -c 'driver = "cocoa";' "$ui")" = 1
 sed -i.bak 's/driver = "cocoa";/driver = TARGET_OS_IOS ? "uikit" : "cocoa";/' "$ui"
 
+# No GPU work while the app is in the background.
+python3 ../ci/gpu_gate.py sdk
+
 curl -fL --retry 2 -o MoltenVK-ios.tar \
   https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.1/MoltenVK-ios.tar
 mkdir -p fc3/build/ios-vulkan
