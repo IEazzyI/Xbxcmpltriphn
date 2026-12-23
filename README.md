@@ -2,7 +2,7 @@
 
 Эксперимент. Запуск на iPhone пока не проверен.
 
-Основа: [FarCry3Apple](https://github.com/SrishantKumar/FarCry3Apple) и [ReXGlue](https://github.com/rexglue/rexglue-sdk).
+Основа: [FarCry3Apple](https://github.com/SrishantKumar/FarCry3Apple) (порт Srishant Kumar) и [ReXGlue](https://github.com/rexglue/rexglue-sdk).
 Они скачиваются во время сборки. Файлов игры в репозитории нет.
 
 ## Порядок
