@@ -25,6 +25,8 @@ sed -i.bak 's/driver = "cocoa";/driver = TARGET_OS_IOS ? "uikit" : "cocoa";/' "$
 
 # No GPU work while the app is in the background.
 python3 ../ci/gpu_gate.py sdk
+# iOS has no ucontext fiber switching.
+python3 ../ci/fiber.py sdk
 
 curl -fL --retry 2 -o MoltenVK-ios.tar \
   https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.1/MoltenVK-ios.tar
