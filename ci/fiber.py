@@ -17,7 +17,7 @@ def edit(path, old, new):
 
 
 header = sdk / "include/rex/platform/thread.h"
-edit(header, "  ucontext_t context_{};\n", "  ucontext_t context_{};\n  void* saved_sp_ = nullptr;\n")
+edit(header, "  ucontext_t context_{};\n", "  [[maybe_unused]] ucontext_t context_{};  // unused on iPhone\n  void* saved_sp_ = nullptr;\n")
 
 source = sdk / "src/base/fiber_posix.cpp"
 edit(source, "#include <memory>\n", r'''#include <memory>
