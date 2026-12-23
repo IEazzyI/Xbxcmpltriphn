@@ -30,6 +30,10 @@ jobs:
           shasum -a 256 work/input/default.xex
       - run: brew list ninja >/dev/null 2>&1 || brew install ninja
       - run: bash ci/prepare.sh
+      - name: Check the on-screen controls
+        run: |
+          xcrun -sdk iphoneos clang++ -arch arm64 -miphoneos-version-min=18.0 -std=c++23 -fobjc-arc \
+            -fsyntax-only -Werror=return-type -I work/sdk/thirdparty/sdl3/include ci/touchpad/touchpad.mm
       - name: Build the code generator
         run: |
           # The SDK insists on a desktop Vulkan and MoltenVK even for the code generator.

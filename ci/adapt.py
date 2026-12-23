@@ -42,8 +42,24 @@ __attribute__((constructor)) static void StartBootLog() {
 #endif
 '''
 replace('auto configured = TitleApp::OnConfigure(settings);', 'std::fputs("boot: configure\\n", stderr);\n    ' + 'auto configured = TitleApp::OnConfigure(settings);')
-replace('auto res = TitleApp::OnTitleLaunch(title);', 'std::fputs("boot: title launch\\n", stderr);\n    ' + 'auto res = TitleApp::OnTitleLaunch(title);')
+replace('auto res = TitleApp::OnTitleLaunch(title);', 'std::fputs("boot: title launch\\n", stderr);\n    ' + 'auto res = TitleApp::OnTitleLaunch(title);\n'
+        '#if TARGET_OS_IOS\n    if (res) FC3_StartTouchPad();\n#endif')
+replace('class CreditDialog final', 'extern "C" void FC3_StartTouchPad();\n\nclass CreditDialog final')
+# No credit line drawn over the game; the author is named in this repository's README.
+replace('GetUI().AddDialog(std::make_unique<CreditDialog>());', '')
 main.write_text(text)
+
+# On-screen controls for when no controller is connected.
+touchpad = Path(__file__).resolve().parent / "touchpad/touchpad.mm"
+with open(fc3 / "ios/CMakeLists.txt", "a") as cmake:
+    cmake.write(f'''
+target_sources(FarCry3Mobile PRIVATE "{touchpad}")
+set_source_files_properties("{touchpad}" PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+target_link_libraries(FarCry3Mobile PRIVATE "-framework UIKit" "-framework GameController" "-framework QuartzCore")
+''')
+# The screen pad and a controller plugged in later must both drive player one.
+toml = fc3 / "ios/FarCry3.toml"
+toml.write_text(toml.read_text() + "\n[hid]\nshared_pads = true\n")
 
 plist = fc3 / "ios/Info.plist"
 info = plistlib.loads(plist.read_bytes())

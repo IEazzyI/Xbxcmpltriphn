@@ -11,6 +11,10 @@ jobs:
       - uses: actions/checkout@v4
       - run: brew list ninja >/dev/null 2>&1 || brew install ninja
       - run: bash ci/prepare.sh
+      - name: Check the on-screen controls
+        run: |
+          xcrun -sdk iphoneos clang++ -arch arm64 -miphoneos-version-min=18.0 -std=c++23 -fobjc-arc \
+            -fsyntax-only -Werror=return-type -I work/sdk/thirdparty/sdl3/include ci/touchpad/touchpad.mm
       - name: Build ReXGlue for iPhone
         run: |
           cmake -G Ninja -S ci/runtime -B work/runtime-build -DFC3_SDK="$PWD/work/sdk" \
