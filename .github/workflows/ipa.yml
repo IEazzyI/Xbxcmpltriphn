@@ -59,7 +59,7 @@ jobs:
           export VULKAN_SDK="$(brew --prefix)"
           cmake -G Ninja -S work/sdk-host -B work/host -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_BUILD_TYPE=Release -DREXGLUE_BUILD_TESTS=OFF -DREXGLUE_ENABLE_TRACY=OFF
-          cmake --build work/host --target rexglue
+          cmake --build work/host --target rexglue -- -k 0
       - name: Translate the game code
         run: |
           mkdir -p work/fc3/assets
@@ -76,7 +76,7 @@ jobs:
             -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_CXX_FLAGS=-fno-caret-diagnostics \
             -DCMAKE_SHARED_LINKER_FLAGS='-framework CoreFoundation'
-          bash ci/quiet.sh cmake --build work/fc3/build/iphone-device --target FarCry3Mobile
+          bash ci/quiet.sh cmake --build work/fc3/build/iphone-device --target FarCry3Mobile -- -k 0
           bash ci/package.sh
       - name: Put the IPA into your private draft release
         env:

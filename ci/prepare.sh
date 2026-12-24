@@ -18,6 +18,13 @@ for patch in fc3/tools/rexglue-0.13.1-*.patch fc3/ios/rexglue-ios.patch; do
   git -C sdk apply "$PWD/$patch"
 done
 
+# The older Xcode on the macos-15 runner rejects std::size() of a reference's member.
+for sdk in sdk sdk-host; do
+  crypt=$sdk/src/kernel/xboxkrnl/xboxkrnl_crypt.cpp
+  test "$(grep -c 'std::size(title.words)>' "$crypt")" = 2
+  sed -i.bak 's/std::size(title.words)>/std::extent_v<decltype(title.words)>>/' "$crypt"
+done
+
 # REX_PLATFORM_MAC is also true on iPhone, where the video driver is UIKit, not Cocoa.
 ui=sdk/src/ui/sdl3/sdl3_ui_driver.cpp
 test "$(grep -c 'driver = "cocoa";' "$ui")" = 1
