@@ -55,7 +55,8 @@ with open(fc3 / "ios/CMakeLists.txt", "a") as cmake:
     cmake.write(f'''
 target_sources(FarCry3Mobile PRIVATE "{touchpad}")
 set_source_files_properties("{touchpad}" PROPERTIES COMPILE_OPTIONS -fobjc-arc)
-target_link_libraries(FarCry3Mobile PRIVATE "-framework UIKit" "-framework GameController" "-framework QuartzCore")
+target_link_libraries(FarCry3Mobile PRIVATE "-framework UIKit" "-framework GameController" "-framework QuartzCore"
+  "-framework CoreGraphics" "-framework Foundation")
 ''')
 # The screen pad and a controller plugged in later must both drive player one.
 toml = fc3 / "ios/FarCry3.toml"
