@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 #include "vpad.h"
 
@@ -237,6 +238,14 @@ static UIWindow* GameWindow() {
 
 // Polled, so it does not matter in which order the game, SDL and iOS come up.
 static void Update() {
+  // Goes to boot-log.txt: a hot phone slows itself down, which looks like a slow game.
+  static int ticks = 0;
+  if (ticks++ % 20 == 0) {
+    NSProcessInfo* process = NSProcessInfo.processInfo;
+    std::fprintf(stderr, "perf: thermal=%d lowpower=%d\n", static_cast<int>(process.thermalState),
+                 process.lowPowerModeEnabled ? 1 : 0);
+    std::fflush(stderr);
+  }
   UIWindow* window = GameWindow();
   if (!window || !SDL_WasInit(SDL_INIT_GAMEPAD)) return;
   if (GCController.controllers.count > 0) {

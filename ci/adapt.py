@@ -30,6 +30,8 @@ text += r'''
 #if defined(__APPLE__) && TARGET_OS_IOS
 #include <cstdio>
 __attribute__((constructor)) static void StartBootLog() {
+  // One FC3_PRESENT line per frame in the game log: where the time goes.
+  setenv("FC3_FRAME_TIMES", "1", 0);
   const char* home = std::getenv("HOME");
   if (!home) return;
   const auto path = std::filesystem::path(home) / "Documents/boot-log.txt";
@@ -65,6 +67,10 @@ toml.write_text(toml.read_text() + "\n[hid]\nshared_pads = true\n")
 plist = fc3 / "ios/Info.plist"
 info = plistlib.loads(plist.read_bytes())
 info["UIFileSharingEnabled"] = True
+# iOS Game Mode: the game gets priority for the processor and graphics.
+info["LSApplicationCategoryType"] = "public.app-category.action-games"
+info["LSSupportsGameMode"] = True
+info["GCSupportsGameMode"] = True
 info["LSSupportsOpeningDocumentsInPlace"] = True
 info.pop("CFBundleIcons", None)
 info.pop("CFBundleIcons~ipad", None)
