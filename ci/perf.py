@@ -43,3 +43,26 @@ replace('  SetCurrentThreadName("");\n  detail::RegisterCurrentThread();\n',
   detail::RegisterCurrentThread();
 """)
 path.write_text(text)
+
+# With guest vsync off a late frame no longer waits for the next 16 ms tick. The game then has
+# nothing to hold it to 30 fps, so the swap does it instead.
+path = Path(sys.argv[1]) / "src/gpu/xenos/vulkan/command_processor.cpp"
+text = path.read_text()
+replace("""  REX_PROFILE_SCOPE("gpu");
+  vertex_buffers_in_sync_[0] = 0;
+  vertex_buffers_in_sync_[1] = 0;
+
+  const u32 txnew""", """  REX_PROFILE_SCOPE("gpu");
+  vertex_buffers_in_sync_[0] = 0;
+  vertex_buffers_in_sync_[1] = 0;
+
+  {
+    static std::chrono::steady_clock::time_point next_swap;
+    std::this_thread::sleep_until(next_swap);
+    next_swap = std::max(next_swap, std::chrono::steady_clock::now() - std::chrono::milliseconds(4)) +
+                std::chrono::microseconds(32258);  // 31 fps, as before
+  }
+
+  const u32 txnew""")
+replace("#include <rex/assert.h>\n", "#include <thread>\n\n#include <rex/assert.h>\n")
+path.write_text(text)

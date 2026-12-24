@@ -62,7 +62,14 @@ target_link_libraries(FarCry3Mobile PRIVATE "-framework UIKit" "-framework GameC
 ''')
 # The screen pad and a controller plugged in later must both drive player one.
 toml = fc3 / "ios/FarCry3.toml"
-toml.write_text(toml.read_text() + "\n[hid]\nshared_pads = true\n")
+settings = toml.read_text()
+# Show a late frame at once instead of at the next 16 ms tick (ci/perf.py keeps the 31 fps cap).
+for old, new in (("vblank_rate = 62.0\n", "vblank_rate = 62.0\nvsync = false\n"),
+                 ("[gpu.vulkan]\n", "[gpu.vulkan]\nallow_present_mode_immediate = false\n")):
+    if settings.count(old) != 1:
+        sys.exit(f"adapt.py: FarCry3.toml has no {old!r}")
+    settings = settings.replace(old, new)
+toml.write_text(settings + "\n[hid]\nshared_pads = true\n")
 
 plist = fc3 / "ios/Info.plist"
 info = plistlib.loads(plist.read_bytes())
