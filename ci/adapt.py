@@ -69,6 +69,13 @@ for old, new in (("vblank_rate = 62.0\n", "vblank_rate = 62.0\nvsync = false\n")
     if settings.count(old) != 1:
         sys.exit(f"adapt.py: FarCry3.toml has no {old!r}")
     settings = settings.replace(old, new)
+# Less work for the GPU: the title's own texture filtering instead of forced 4x, and 8 bit
+# gamma render targets instead of 16 bit.
+for old, new in (("vsync = false\n", "vsync = false\nanisotropic_override = -1\n"),
+                 ("[gpu.xenos]\n", "[gpu.xenos]\ngamma_render_target_as_unorm16 = false\n")):
+    if settings.count(old) != 1:
+        sys.exit(f"adapt.py: FarCry3.toml has no {old!r}")
+    settings = settings.replace(old, new)
 toml.write_text(settings + "\n[hid]\nshared_pads = true\n")
 
 plist = fc3 / "ios/Info.plist"

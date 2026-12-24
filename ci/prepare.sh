@@ -36,6 +36,8 @@ python3 ../ci/gpu_gate.py sdk
 python3 ../ci/fiber.py sdk
 # Keep the game on the fast cores.
 python3 ../ci/perf.py sdk
+# Skip re-decoding textures that did not change.
+python3 ../ci/texskip.py sdk
 
 curl -fL --retry 2 -o MoltenVK-ios.tar \
   https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.1/MoltenVK-ios.tar
