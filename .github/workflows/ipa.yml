@@ -89,7 +89,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           old=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE/assets" \
-            --jq '.[] | select(.name == "FarCry3-unsigned.ipa") | .id')
+            --jq '.[] | select(.name == "FarCry3-test.ipa") | .id')
           [ -z "$old" ] || gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$old"
           gh api -X POST -H 'Content-Type: application/octet-stream' --input dist/FarCry3-unsigned.ipa \
-            "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE/assets?name=FarCry3-unsigned.ipa" --jq .name
+            "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE/assets?name=FarCry3-test.ipa" --jq .name
