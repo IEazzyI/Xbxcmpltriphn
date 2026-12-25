@@ -12,6 +12,9 @@ git -C fc3 checkout -q FETCH_HEAD
 git clone -q --depth 1 --branch v0.13.1 https://github.com/rexglue/rexglue-sdk.git sdk
 test "$(git -C sdk rev-parse HEAD)" = "$SDK_REV"
 git -C sdk submodule update --init --depth 1 --jobs 4
+# Reads and writes the game's LZMA entries (ci/profile).
+git clone -q --depth 1 --branch v5.8.1 https://github.com/tukaani-project/xz.git xz
+
 # Unpatched copy for the code generator that runs on the Mac itself.
 cp -R sdk sdk-host
 for patch in fc3/tools/rexglue-0.13.1-*.patch fc3/ios/rexglue-ios.patch; do

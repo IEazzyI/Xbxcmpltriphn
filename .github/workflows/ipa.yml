@@ -52,6 +52,12 @@ jobs:
             -framework CoreGraphics -framework Foundation > work/link.log 2>&1 || true
           if grep -E '^  "' work/link.log | grep -v '"_SDL_'; then exit 1; fi
           grep -q '"_SDL_' work/link.log   # the only reason it may fail
+      - name: Check the graphics profile code
+        run: |
+          cmake -G Ninja -S ci/profile -B work/profile-check -DFC3_XZ="$PWD/work/xz" \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 -DCMAKE_BUILD_TYPE=Release
+          cmake --build work/profile-check --target fc3profile
       - name: Build the code generator
         run: |
           # The SDK insists on a desktop Vulkan and MoltenVK even for the code generator.

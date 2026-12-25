@@ -1,0 +1,13 @@
+cmake_minimum_required(VERSION 3.25)
+project(fc3profile C CXX)
+# Only the library of xz: its command line tools do not configure for iOS.
+set(BUILD_SHARED_LIBS OFF)
+set(CMAKE_MACOSX_BUNDLE OFF)
+foreach(option XZ_NLS XZ_DOC XZ_TOOL_XZ XZ_TOOL_XZDEC XZ_TOOL_LZMADEC XZ_TOOL_LZMAINFO XZ_TOOL_SCRIPTS)
+  set(${option} OFF)
+endforeach()
+add_subdirectory("${FC3_XZ}" xz EXCLUDE_FROM_ALL)
+add_library(fc3profile STATIC lightprofile.cpp)
+target_compile_features(fc3profile PUBLIC cxx_std_23)
+target_include_directories(fc3profile PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(fc3profile PRIVATE liblzma)
