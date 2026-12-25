@@ -58,11 +58,16 @@ replace("""  REX_PROFILE_SCOPE("gpu");
 
   {
     static std::chrono::steady_clock::time_point next_swap;
+    // The launcher's frame limit in microseconds; 0 for none. 32258 is 31 fps.
+    static const int frame_us = [] {
+      const char* chosen = std::getenv("FC3_FRAME_US");
+      return chosen ? std::atoi(chosen) : 32258;
+    }();
     std::this_thread::sleep_until(next_swap);
     next_swap = std::max(next_swap, std::chrono::steady_clock::now() - std::chrono::milliseconds(4)) +
-                std::chrono::microseconds(32258);  // 31 fps, as before
+                std::chrono::microseconds(frame_us);
   }
 
   const u32 txnew""")
-replace("#include <rex/assert.h>\n", "#include <thread>\n\n#include <rex/assert.h>\n")
+replace("#include <rex/assert.h>\n", "#include <cstdlib>\n#include <thread>\n\n#include <rex/assert.h>\n")
 path.write_text(text)

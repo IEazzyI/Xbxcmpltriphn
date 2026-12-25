@@ -1,4 +1,4 @@
-"""Let the title's three fixed 1280x720 sizes (sub_8332C600) be changed from a switch folder."""
+"""Let the title's three fixed 1280x720 sizes (sub_8332C600) be chosen in the launcher."""
 from pathlib import Path
 import re
 import sys

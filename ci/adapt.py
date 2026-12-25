@@ -16,17 +16,25 @@ def replace(old, new):
 
 replace('std::filesystem::path(home) / "Library/Application Support/FarCry3";',
         'std::filesystem::path(home) / "Documents/FarCry3";')
-replace('(resources / "game-performance").string());',
-        'fc3::LightProfile([] {\n'
-        '          const auto docs = std::filesystem::path(std::getenv("HOME")) / "Documents";\n'
-        '          // Accept the folder next to the logs too.\n'
-        '          for (const char* name : {"game", "FarCry3/game"}) {\n'
-        '            std::error_code ec;\n'
-        '            if (std::filesystem::exists(docs / name / "default.xex", ec)) return (docs / name).string();\n'
-        '          }\n'
-        '          return (docs / "game").string();\n'
-        '        }(), std::filesystem::path(std::getenv("HOME")) / "Library/Application Support/FarCry3Light")\n'
-        '        .string());')
+# The launcher runs here: it shows the settings screen and returns the folder to load.
+replace('return settings.SetText(rex::SettingLayer::kTitle, "title.game_root", (resources / "game-performance").string());',
+        'const std::filesystem::path home = std::getenv("HOME");\n'
+        '    // Accept the game folder next to the logs too.\n'
+        '    std::filesystem::path game = home / "Documents/game";\n'
+        '    for (const char* name : {"Documents/game", "Documents/FarCry3/game"}) {\n'
+        '      std::error_code ec;\n'
+        '      if (std::filesystem::exists(home / name / "default.xex", ec)) {\n'
+        '        game = home / name;\n'
+        '        break;\n'
+        '      }\n'
+        '    }\n'
+        '    const auto support = home / "Library/Application Support";\n'
+        '    const auto overrides = support / "fc3-launcher.toml";\n'
+        '    const auto chosen = fc3::Launch(game, support / "FarCry3Light", overrides);\n'
+        '    if (std::error_code ec; std::filesystem::exists(overrides, ec)) {\n'
+        '      if (auto loaded = settings.Load(overrides, rex::SettingLayer::kTitle); !loaded) return loaded;\n'
+        '    }\n'
+        '    return settings.SetText(rex::SettingLayer::kTitle, "title.game_root", chosen.string());')
 # Start a log in Documents before anything else runs, so early failures are visible in Files.
 text += r'''
 #if defined(__APPLE__) && TARGET_OS_IOS
@@ -51,8 +59,8 @@ replace('auto res = TitleApp::OnTitleLaunch(title);', 'std::fputs("boot: title l
 replace('class CreditDialog final', 'extern "C" void FC3_StartTouchPad();\n\nclass CreditDialog final')
 # No credit line drawn over the game; the author is named in this repository's README.
 replace('GetUI().AddDialog(std::make_unique<CreditDialog>());', '')
-# The game's lighter split-screen graphics, on a clone of the game folder (ci/profile).
-text = '#include "lightprofile.h"\n' + text
+# The settings screen (ci/profile).
+text = '#include "launcher.h"\n' + text
 main.write_text(text)
 
 # On-screen controls for when no controller is connected.
@@ -71,7 +79,7 @@ set(FC3_XZ "{fc3.resolve().parent / "xz"}")
 add_subdirectory("{profile}" fc3profile EXCLUDE_FROM_ALL)
 target_link_libraries(FarCry3Mobile PRIVATE fc3profile)
 ''')
-# Switchable internal resolution (ci/lowres.py, ci/profile).
+# Internal resolution chosen in the launcher (ci/lowres.py).
 subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "lowres.py"),
                 str(fc3 / "generated/default")], check=True)
 

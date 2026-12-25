@@ -1,8 +1,8 @@
 #include "lightprofile.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <regex>
@@ -28,14 +28,6 @@ using Bytes = std::vector<uint8_t>;
 constexpr uint64_t kRenderConfig = 0x9B0BAE4645EFEAF5ull;
 constexpr const char* kArchives[] = {"startup", "common", "common_2"};
 
-// A folder of this name next to the logs turns an experiment on.
-bool Switch(const char* name) {
-  const char* home = std::getenv("HOME");
-  std::error_code ignored;
-  return home && (fs::exists(fs::path(home) / "Documents" / name, ignored) ||
-                  fs::exists(fs::path(home) / "Documents/FarCry3" / name, ignored));
-}
-
 void Require(bool ok, const char* what) {
   if (!ok) throw std::runtime_error(what);
 }
@@ -57,20 +49,21 @@ void PutBig(Bytes& b, size_t at, uint32_t v) {
   for (int i = 0; i < 4; ++i) b[at + i] = uint8_t(v >> (24 - 8 * i));
 }
 
-// Halves the shadow map sizes of one ShadowQuality entry.
-void HalveShadowMaps(std::string& xml, const std::string& id) {
-  const size_t begin = xml.find("<ShadowQuality>"), end = xml.find("</ShadowQuality>");
+// Shrinks the shadow map sizes of one ShadowQuality entry.
+void ShrinkShadowMaps(std::string& xml, const std::string& id, int divisor) {
+  const size_t begin = xml.find("<ShadowQuality"), end = xml.find("</ShadowQuality>");
   if (begin == std::string::npos || end == std::string::npos) return;
   std::smatch entry;
   const std::string section = xml.substr(begin, end - begin);
   if (!std::regex_search(section, entry, std::regex("<quality\\s+id=\"" + id + "\"[^>]*>"))) return;
-  std::string tag = entry.str(), result;
+  const std::string tag = entry.str();
+  std::string result;
   const std::regex size(R"rx((\w*(?:MapSize|Resolution)\w*=")(\d+)("))rx", std::regex::icase);
   size_t last = 0;
   for (std::sregex_iterator it(tag.begin(), tag.end(), size), none; it != none; ++it) {
     const unsigned long value = std::stoul((*it)[2].str());
     result += tag.substr(last, it->position() - last) + (*it)[1].str() +
-              std::to_string(value >= 512 ? value / 2 : value) + (*it)[3].str();
+              std::to_string(value >= 512 ? value / divisor : value) + (*it)[3].str();
     last = it->position() + it->length();
   }
   result += tag.substr(last);
@@ -78,21 +71,72 @@ void HalveShadowMaps(std::string& xml, const std::string& id) {
   xml.replace(begin + entry.position(), tag.size(), result);
 }
 
-// The entry is a zero byte, the LZMA properties and dictionary size, then a raw LZMA1 stream.
-Bytes Lighten(const Bytes& payload, size_t unpacked_size, size_t& new_size) {
-  Require(payload.size() >= 6 && payload[0] == 0, "unknown compression header");
-  lzma_options_lzma options;
-  Require(!lzma_lzma_preset(&options, 6), "no lzma preset");
-  options.lc = payload[1] % 9;
-  options.lp = payload[1] / 9 % 5;
-  options.pb = payload[1] / 45;
-  options.dict_size = uint32_t(payload[2]) | uint32_t(payload[3]) << 8 |
-                      uint32_t(payload[4]) << 16 | uint32_t(payload[5]) << 24;
-  lzma_filter filters[] = {{LZMA_FILTER_LZMA1, &options}, {LZMA_VLI_UNKNOWN, nullptr}};
+// The single player and split screen entries of the render quality list.
+struct Entries {
+  std::smatch full, light;
+};
 
+Entries FindEntries(const std::string& xml) {
+  const std::regex single(R"rx(<quality\s+id="xenon"(?=\s+ResolutionX=)[^>]*?/>)rx");
+  const std::regex split(R"rx(<quality\s+id="xenon_splitscreen"(?=\s+ResolutionX=)[^>]*?/>)rx");
+  Entries found;
+  Require(std::regex_search(xml, found.light, split), "no split-screen profile");
+  Require(std::regex_search(xml, found.full, single), "no single-player profile");
+  return found;
+}
+
+std::string Attribute(const std::string& tag, const std::string& name) {
+  std::smatch match;
+  return std::regex_search(tag, match, std::regex("\\s" + name + "=\"([^\"]*)\"")) ? match[1].str()
+                                                                                  : std::string();
+}
+
+void SetAttribute(std::string& tag, const std::string& name, const std::string& value) {
+  tag = std::regex_replace(tag, std::regex("(\\s" + name + "=\")[^\"]*\""), "$01" + value + "\"");
+}
+
+std::string Edit(const std::string& xml, const std::map<std::string, std::string>& choices,
+                 int shadow_divisor) {
+  const Entries found = FindEntries(xml);
+  std::string tag = found.full.str();
+  for (const auto& [name, value] : choices) SetAttribute(tag, name, value);
+  // The split screen entry turns this off together with its lighter geometry.
+  const std::string light = found.light.str();
+  const std::string geometry = Attribute(tag, "GeometryQuality");
+  if (Attribute(tag, "EnableVertexBinding").empty() && !Attribute(light, "EnableVertexBinding").empty() &&
+      geometry == Attribute(light, "GeometryQuality") &&
+      geometry != Attribute(found.full.str(), "GeometryQuality")) {
+    tag.insert(tag.rfind("/>"), "EnableVertexBinding=\"" + Attribute(light, "EnableVertexBinding") + "\" ");
+  }
+  std::fprintf(stderr, "profile: graphics %s\n", tag.c_str());
+  std::string result = found.full.prefix().str() + tag + found.full.suffix().str();
+  if (shadow_divisor > 1) ShrinkShadowMaps(result, Attribute(tag, "ShadowQuality"), shadow_divisor);
+  return result;
+}
+
+// The entry is a zero byte, the LZMA properties and dictionary size, then a raw LZMA1 stream.
+struct Packing {
+  lzma_options_lzma options;
+  lzma_filter filters[2];
+
+  explicit Packing(const Bytes& payload) {
+    Require(payload.size() >= 6 && payload[0] == 0, "unknown compression header");
+    Require(!lzma_lzma_preset(&options, 6), "no lzma preset");
+    options.lc = payload[1] % 9;
+    options.lp = payload[1] / 9 % 5;
+    options.pb = payload[1] / 45;
+    options.dict_size = uint32_t(payload[2]) | uint32_t(payload[3]) << 8 |
+                        uint32_t(payload[4]) << 16 | uint32_t(payload[5]) << 24;
+    filters[0] = {LZMA_FILTER_LZMA1, &options};
+    filters[1] = {LZMA_VLI_UNKNOWN, nullptr};
+  }
+};
+
+std::string Unpack(const Bytes& payload, size_t unpacked_size) {
+  Packing packing(payload);
   std::string xml(unpacked_size, '\0');
   lzma_stream decoder = LZMA_STREAM_INIT;
-  Require(lzma_raw_decoder(&decoder, filters) == LZMA_OK, "cannot start decoding");
+  Require(lzma_raw_decoder(&decoder, packing.filters) == LZMA_OK, "cannot start decoding");
   decoder.next_in = payload.data() + 6;
   decoder.avail_in = payload.size() - 6;
   decoder.next_out = reinterpret_cast<uint8_t*>(xml.data());
@@ -102,40 +146,17 @@ Bytes Lighten(const Bytes& payload, size_t unpacked_size, size_t& new_size) {
   lzma_end(&decoder);
   Require((decoded == LZMA_OK || decoded == LZMA_STREAM_END) && produced == unpacked_size,
           "cannot decode the render configuration");
+  return xml;
+}
 
-  const std::regex single(R"rx(<quality\s+id="xenon"(?=\s+ResolutionX=)[^>]*?/>)rx");
-  const std::regex split(R"rx(<quality\s+id="xenon_splitscreen"(?=\s+ResolutionX=)[^>]*?/>)rx");
-  std::smatch light, full, shadows;
-  // Kept for tuning: which shadow settings this game has.
-  const std::regex section(R"rx(<ShadowQuality>[\s\S]*?</ShadowQuality>)rx");
-  if (std::regex_search(xml, shadows, section)) {
-    std::fprintf(stderr, "profile: %s\n", shadows.str().c_str());
-  }
-  Require(std::regex_search(xml, light, split), "no split-screen profile");
-  Require(std::regex_search(xml, full, single), "no single-player profile");
-  std::string replacement = light.str();
-  replacement.replace(replacement.find("\"xenon_splitscreen\""), 19, "\"xenon\"");
-  // Split screen turns shadows off; keep them, in the cheapest form the game offers.
-  std::string shadow;
-  if (!Switch("noshadows")) {
-    const bool cheap =
-        std::regex_search(shadows.empty() ? std::string() : shadows.str(),
-                          std::regex(R"rx(<quality\s+id="xenon_multiplayer")rx"));
-    shadow = cheap ? "xenon_multiplayer" : "xenon";
-    replacement = std::regex_replace(replacement, std::regex(R"rx(ShadowQuality="off")rx"),
-                                     "ShadowQuality=\"" + shadow + "\"");
-  }
-  std::fprintf(stderr, "profile: was %s\nprofile: now %s\n", full.str().c_str(),
-               replacement.c_str());
-  xml = full.prefix().str() + replacement + full.suffix().str();
-  if (!shadow.empty()) HalveShadowMaps(xml, shadow);
-  new_size = xml.size();
-
-  Bytes packed(payload.begin(), payload.begin() + 6);
+Bytes Pack(const Bytes& like, const std::string& xml) {
+  Packing packing(like);
+  Bytes packed(like.begin(), like.begin() + 6);
   packed.resize(6 + xml.size() * 2 + 1024);
   size_t position = 6;
-  Require(lzma_raw_buffer_encode(filters, nullptr, reinterpret_cast<const uint8_t*>(xml.data()),
-                                 xml.size(), packed.data(), &position, packed.size()) == LZMA_OK,
+  Require(lzma_raw_buffer_encode(packing.filters, nullptr,
+                                 reinterpret_cast<const uint8_t*>(xml.data()), xml.size(),
+                                 packed.data(), &position, packed.size()) == LZMA_OK,
           "cannot encode the render configuration");
   packed.resize(position);
   return packed;
@@ -149,39 +170,54 @@ fs::path Find(const fs::path& dir, const std::string& name) {
   throw std::runtime_error("missing " + name);
 }
 
-void Patch(const fs::path& dir, const std::string& name) {
-  const fs::path fat = Find(dir, name + ".fat"), dat = Find(dir, name + ".dat");
-  Bytes index = Read(fat, 0, fs::file_size(fat));
-  Require(index.size() >= 24, "short index");
-  const size_t count = uint32_t(index[20]) | uint32_t(index[21]) << 8 |
-                       uint32_t(index[22]) << 16 | uint32_t(index[23]) << 24;
-  Require(24 + count * 20 <= index.size(), "truncated index");
+// Where one archive keeps its render configuration.
+struct Entry {
+  fs::path fat, dat;
+  Bytes index, payload;
+  size_t at = 0, unpacked = 0;
+};
+
+Entry Locate(const fs::path& dir, const std::string& name) {
+  Entry e;
+  e.fat = Find(dir, name + ".fat");
+  e.dat = Find(dir, name + ".dat");
+  e.index = Read(e.fat, 0, fs::file_size(e.fat));
+  Require(e.index.size() >= 24, "short index");
+  const size_t count = uint32_t(e.index[20]) | uint32_t(e.index[21]) << 8 |
+                       uint32_t(e.index[22]) << 16 | uint32_t(e.index[23]) << 24;
+  Require(24 + count * 20 <= e.index.size(), "truncated index");
   for (size_t i = 0; i < count; ++i) {
-    const size_t at = 24 + i * 20;
-    if ((uint64_t(Big(index, at)) << 32 | Big(index, at + 4)) != kRenderConfig) continue;
-    const uint32_t size = Big(index, at + 8), high = Big(index, at + 12),
-                   low = Big(index, at + 16);
+    e.at = 24 + i * 20;
+    if ((uint64_t(Big(e.index, e.at)) << 32 | Big(e.index, e.at + 4)) != kRenderConfig) continue;
+    const uint32_t size = Big(e.index, e.at + 8), high = Big(e.index, e.at + 12),
+                   low = Big(e.index, e.at + 16);
     Require((size & 3) == 0, "unexpected entry layout");
-    size_t new_size = 0;
-    const Bytes packed =
-        Lighten(Read(dat, uint64_t(high) * 4 + (low >> 30), low & 0x3FFFFFFF), size >> 2, new_size);
-    const uint64_t offset = fs::file_size(dat);
-    std::ofstream out(dat, std::ios::binary | std::ios::app);
-    out.write(reinterpret_cast<const char*>(packed.data()),
-              static_cast<std::streamsize>(packed.size()));
-    out.close();
-    Require(out.good(), "cannot write an archive");
-    PutBig(index, at + 8, uint32_t(new_size) << 2);
-    PutBig(index, at + 12, uint32_t(offset >> 2));
-    PutBig(index, at + 16, uint32_t(offset & 3) << 30 | uint32_t(packed.size()));
-    std::ofstream table(fat, std::ios::binary | std::ios::trunc);
-    table.write(reinterpret_cast<const char*>(index.data()),
-                static_cast<std::streamsize>(index.size()));
-    table.close();
-    Require(table.good(), "cannot write an index");
-    return;
+    e.unpacked = size >> 2;
+    e.payload = Read(e.dat, uint64_t(high) * 4 + (low >> 30), low & 0x3FFFFFFF);
+    return e;
   }
   throw std::runtime_error("no render configuration in an archive");
+}
+
+void Patch(const fs::path& dir, const std::string& name,
+           const std::map<std::string, std::string>& choices, int shadow_divisor) {
+  Entry e = Locate(dir, name);
+  const std::string xml = Edit(Unpack(e.payload, e.unpacked), choices, shadow_divisor);
+  const Bytes packed = Pack(e.payload, xml);
+  const uint64_t offset = fs::file_size(e.dat);
+  std::ofstream out(e.dat, std::ios::binary | std::ios::app);
+  out.write(reinterpret_cast<const char*>(packed.data()),
+            static_cast<std::streamsize>(packed.size()));
+  out.close();
+  Require(out.good(), "cannot write an archive");
+  PutBig(e.index, e.at + 8, uint32_t(xml.size()) << 2);
+  PutBig(e.index, e.at + 12, uint32_t(offset >> 2));
+  PutBig(e.index, e.at + 16, uint32_t(offset & 3) << 30 | uint32_t(packed.size()));
+  std::ofstream table(e.fat, std::ios::binary | std::ios::trunc);
+  table.write(reinterpret_cast<const char*>(e.index.data()),
+              static_cast<std::streamsize>(e.index.size()));
+  table.close();
+  Require(table.good(), "cannot write an index");
 }
 
 // A clone shares storage with the original until one of them is written.
@@ -201,33 +237,89 @@ void Clone(const fs::path& from, const fs::path& to) {
   }
 }
 
-// Changes when the game folder is replaced.
-std::string Stamp(const fs::path& game) {
-  std::string stamp = (Switch("noshadows") ? "2n " : "2 ") + game.string();
+// Changes when the game folder is replaced or the choices do.
+std::string Stamp(const fs::path& game, const std::map<std::string, std::string>& choices,
+                  int shadow_divisor) {
+  std::string stamp = "3 " + game.string();
   for (const char* name : kArchives) {
     for (const char* extension : {".fat", ".dat"}) {
       stamp += " " + std::to_string(fs::file_size(Find(game, std::string(name) + extension)));
     }
   }
-  return stamp;
+  for (const auto& [key, value] : choices) stamp += " " + key + "=" + value;
+  return stamp + " /" + std::to_string(shadow_divisor);
+}
+
+// Values an attribute may take: the entries of the section named after it, plus whatever any
+// quality entry already uses.
+std::vector<std::string> Values(const std::string& xml, const std::string& name) {
+  std::vector<std::string> values;
+  const auto add = [&values](const std::string& value) {
+    if (!value.empty() && std::find(values.begin(), values.end(), value) == values.end()) {
+      values.push_back(value);
+    }
+  };
+  const size_t begin = xml.find("<" + name + ">"), end = xml.find("</" + name + ">");
+  if (begin != std::string::npos && end != std::string::npos && begin < end) {
+    const std::string section = xml.substr(begin, end - begin);
+    const std::regex id(R"rx(<quality\s+id="([^"]*)")rx");
+    for (std::sregex_iterator it(section.begin(), section.end(), id), none; it != none; ++it) {
+      add((*it)[1].str());
+    }
+  }
+  const std::regex used("\\s" + name + "=\"([^\"]*)\"");
+  for (std::sregex_iterator it(xml.begin(), xml.end(), used), none; it != none; ++it) {
+    add((*it)[1].str());
+  }
+  return values;
 }
 
 }  // namespace
 
-std::filesystem::path LightProfile(const std::filesystem::path& game,
-                                   const std::filesystem::path& cache) {
+std::vector<Option> ReadOptions(const std::filesystem::path& game) {
+  std::vector<Option> options;
   try {
-    const std::string stamp = Stamp(game);
+    const Entry e = Locate(game, kArchives[0]);
+    const std::string xml = Unpack(e.payload, e.unpacked);
+    std::fprintf(stderr, "profile: render configuration follows\n%s\nprofile: end\n", xml.c_str());
+    const Entries found = FindEntries(xml);
+    const std::string full = found.full.str(), light = found.light.str();
+    for (const char* name :
+         {"ShadowQuality", "VegetationQuality", "TerrainQuality", "GeometryQuality",
+          "TextureQuality", "TextureResolutionQuality", "WaterQuality", "PostFxQuality",
+          "AmbientQuality", "DeferredAmbientQuality", "EnvironmentQuality", "Bloom", "Hdr",
+          "ReflectionHdr"}) {
+      Option option{name, {}, Attribute(full, name), Attribute(light, name)};
+      if (option.original.empty()) continue;
+      if (option.split.empty()) option.split = option.original;
+      const std::string key = name;
+      option.values = key == "Bloom" || key == "Hdr" || key == "ReflectionHdr"
+                          ? std::vector<std::string>{"0", "1"}
+                          : Values(xml, name);
+      options.push_back(std::move(option));
+    }
+  } catch (const std::exception& error) {
+    std::fprintf(stderr, "profile: cannot read the game's settings: %s\n", error.what());
+  }
+  return options;
+}
+
+std::filesystem::path ApplyProfile(const std::filesystem::path& game,
+                                   const std::filesystem::path& cache,
+                                   const std::map<std::string, std::string>& choices,
+                                   int shadow_divisor) {
+  try {
+    const std::string stamp = Stamp(game, choices, shadow_divisor);
     const fs::path ready = cache / "fc3-ready.txt";
     std::string found;
     if (std::ifstream stream(ready); stream) std::getline(stream, found);
     if (found != stamp) {
       fs::remove_all(cache);  // only ever our own clone
       Clone(game, cache);
-      for (const char* name : kArchives) Patch(cache, name);
+      for (const char* name : kArchives) Patch(cache, name, choices, shadow_divisor);
       std::ofstream(ready) << stamp << '\n';
     }
-    std::fprintf(stderr, "profile: split-screen graphics in use\n");
+    std::fprintf(stderr, "profile: chosen graphics in use\n");
     return cache;
   } catch (const std::exception& error) {
     std::fprintf(stderr, "profile: original graphics kept: %s\n", error.what());
@@ -238,15 +330,3 @@ std::filesystem::path LightProfile(const std::filesystem::path& game,
 }
 
 }  // namespace fc3
-
-// Called by the title's device setup (ci/lowres.py). Folder res1 lowers all three of its sizes,
-// res2 leaves the back buffer at 1280x720.
-extern "C" int fc3_dimension(int pair, int original) {
-  static const int mode = [] {
-    const int chosen = fc3::Switch("res1") ? 1 : fc3::Switch("res2") ? 2 : 0;
-    std::fprintf(stderr, "profile: resolution mode %d\n", chosen);
-    return chosen;
-  }();
-  if (mode == 0 || (mode == 2 && pair == 1)) return original;
-  return original == 1280 ? 960 : 540;
-}
