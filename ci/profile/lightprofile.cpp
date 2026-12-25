@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <regex>
@@ -27,6 +28,14 @@ using Bytes = std::vector<uint8_t>;
 constexpr uint64_t kRenderConfig = 0x9B0BAE4645EFEAF5ull;
 constexpr const char* kArchives[] = {"startup", "common", "common_2"};
 
+// A folder of this name next to the logs turns an experiment on.
+bool Switch(const char* name) {
+  const char* home = std::getenv("HOME");
+  std::error_code ignored;
+  return home && (fs::exists(fs::path(home) / "Documents" / name, ignored) ||
+                  fs::exists(fs::path(home) / "Documents/FarCry3" / name, ignored));
+}
+
 void Require(bool ok, const char* what) {
   if (!ok) throw std::runtime_error(what);
 }
@@ -46,6 +55,27 @@ uint32_t Big(const Bytes& b, size_t at) {
 
 void PutBig(Bytes& b, size_t at, uint32_t v) {
   for (int i = 0; i < 4; ++i) b[at + i] = uint8_t(v >> (24 - 8 * i));
+}
+
+// Halves the shadow map sizes of one ShadowQuality entry.
+void HalveShadowMaps(std::string& xml, const std::string& id) {
+  const size_t begin = xml.find("<ShadowQuality>"), end = xml.find("</ShadowQuality>");
+  if (begin == std::string::npos || end == std::string::npos) return;
+  std::smatch entry;
+  const std::string section = xml.substr(begin, end - begin);
+  if (!std::regex_search(section, entry, std::regex("<quality\\s+id=\"" + id + "\"[^>]*>"))) return;
+  std::string tag = entry.str(), result;
+  const std::regex size(R"rx((\w*(?:MapSize|Resolution)\w*=")(\d+)("))rx", std::regex::icase);
+  size_t last = 0;
+  for (std::sregex_iterator it(tag.begin(), tag.end(), size), none; it != none; ++it) {
+    const unsigned long value = std::stoul((*it)[2].str());
+    result += tag.substr(last, it->position() - last) + (*it)[1].str() +
+              std::to_string(value >= 512 ? value / 2 : value) + (*it)[3].str();
+    last = it->position() + it->length();
+  }
+  result += tag.substr(last);
+  std::fprintf(stderr, "profile: shadows %s\n", result.c_str());
+  xml.replace(begin + entry.position(), tag.size(), result);
 }
 
 // The entry is a zero byte, the LZMA properties and dictionary size, then a raw LZMA1 stream.
@@ -75,14 +105,30 @@ Bytes Lighten(const Bytes& payload, size_t unpacked_size, size_t& new_size) {
 
   const std::regex single(R"rx(<quality\s+id="xenon"(?=\s+ResolutionX=)[^>]*?/>)rx");
   const std::regex split(R"rx(<quality\s+id="xenon_splitscreen"(?=\s+ResolutionX=)[^>]*?/>)rx");
-  std::smatch light, full;
+  std::smatch light, full, shadows;
+  // Kept for tuning: which shadow settings this game has.
+  const std::regex section(R"rx(<ShadowQuality>[\s\S]*?</ShadowQuality>)rx");
+  if (std::regex_search(xml, shadows, section)) {
+    std::fprintf(stderr, "profile: %s\n", shadows.str().c_str());
+  }
   Require(std::regex_search(xml, light, split), "no split-screen profile");
   Require(std::regex_search(xml, full, single), "no single-player profile");
   std::string replacement = light.str();
   replacement.replace(replacement.find("\"xenon_splitscreen\""), 19, "\"xenon\"");
+  // Split screen turns shadows off; keep them, in the cheapest form the game offers.
+  std::string shadow;
+  if (!Switch("noshadows")) {
+    const bool cheap =
+        std::regex_search(shadows.empty() ? std::string() : shadows.str(),
+                          std::regex(R"rx(<quality\s+id="xenon_multiplayer")rx"));
+    shadow = cheap ? "xenon_multiplayer" : "xenon";
+    replacement = std::regex_replace(replacement, std::regex(R"rx(ShadowQuality="off")rx"),
+                                     "ShadowQuality=\"" + shadow + "\"");
+  }
   std::fprintf(stderr, "profile: was %s\nprofile: now %s\n", full.str().c_str(),
                replacement.c_str());
   xml = full.prefix().str() + replacement + full.suffix().str();
+  if (!shadow.empty()) HalveShadowMaps(xml, shadow);
   new_size = xml.size();
 
   Bytes packed(payload.begin(), payload.begin() + 6);
@@ -157,7 +203,7 @@ void Clone(const fs::path& from, const fs::path& to) {
 
 // Changes when the game folder is replaced.
 std::string Stamp(const fs::path& game) {
-  std::string stamp = "1 " + game.string();
+  std::string stamp = (Switch("noshadows") ? "2n " : "2 ") + game.string();
   for (const char* name : kArchives) {
     for (const char* extension : {".fat", ".dat"}) {
       stamp += " " + std::to_string(fs::file_size(Find(game, std::string(name) + extension)));
@@ -192,3 +238,15 @@ std::filesystem::path LightProfile(const std::filesystem::path& game,
 }
 
 }  // namespace fc3
+
+// Called by the title's device setup (ci/lowres.py). Folder res1 lowers all three of its sizes,
+// res2 leaves the back buffer at 1280x720.
+extern "C" int fc3_dimension(int pair, int original) {
+  static const int mode = [] {
+    const int chosen = fc3::Switch("res1") ? 1 : fc3::Switch("res2") ? 2 : 0;
+    std::fprintf(stderr, "profile: resolution mode %d\n", chosen);
+    return chosen;
+  }();
+  if (mode == 0 || (mode == 2 && pair == 1)) return original;
+  return original == 1280 ? 960 : 540;
+}

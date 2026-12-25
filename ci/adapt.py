@@ -1,6 +1,7 @@
 """Make the upstream app read the game from the iPhone's Documents folder."""
 from pathlib import Path
 import plistlib
+import subprocess
 import sys
 
 fc3 = Path(sys.argv[1])
@@ -70,6 +71,10 @@ set(FC3_XZ "{fc3.resolve().parent / "xz"}")
 add_subdirectory("{profile}" fc3profile EXCLUDE_FROM_ALL)
 target_link_libraries(FarCry3Mobile PRIVATE fc3profile)
 ''')
+# Switchable internal resolution (ci/lowres.py, ci/profile).
+subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "lowres.py"),
+                str(fc3 / "generated/default")], check=True)
+
 # The screen pad and a controller plugged in later must both drive player one.
 toml = fc3 / "ios/FarCry3.toml"
 settings = toml.read_text()
