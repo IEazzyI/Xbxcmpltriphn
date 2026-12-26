@@ -45,6 +45,11 @@ __attribute__((constructor)) static void StartBootLog() {
   const char* home = std::getenv("HOME");
   if (!home) return;
   const auto path = std::filesystem::path(home) / "Documents/boot-log.txt";
+  // Keep the two earlier ones: opening the app again must not wipe the log of the last game.
+  const std::string current = path.string();
+  const std::string earlier = current.substr(0, current.size() - 4);
+  std::rename((earlier + "-prev.txt").c_str(), (earlier + "-prev2.txt").c_str());
+  std::rename(current.c_str(), (earlier + "-prev.txt").c_str());
   if (!std::freopen(path.c_str(), "w", stderr)) return;
   std::freopen(path.c_str(), "a", stdout);
   std::setvbuf(stderr, nullptr, _IONBF, 0);
