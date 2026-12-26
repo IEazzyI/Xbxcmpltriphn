@@ -69,10 +69,16 @@ std::vector<Row> Rows(const std::vector<fc3::Option>& options) {
                       {{"1", "полная"}, {"2", "половина"}, {"4", "четверть"}}, "4", "2", "1"});
     }
   }
+  // Clean-up: things that change the look, not the game.
+  rows.push_back({"clean.ao", "Убрать затенение (AO)", {{"1", "да"}, {"0", "нет"}}, "1", "1", "0"});
+  rows.push_back({"clean.decals", "Декали (следы, пятна)",
+                  {{"none", "убрать"}, {"few", "мало"}, {"game", "как в игре"}}, "none", "none", "game"});
+  rows.push_back({"clean.small", "Мелкие объекты вдали",
+                  {{"3", "убирать сильно"}, {"2", "убирать"}, {"1", "как в игре"}}, "3", "2", "1"});
+  rows.push_back({"clean.post", "Размытие и сглаживание", {{"1", "убрать"}, {"0", "как в игре"}},
+                  "1", "1", "0"});
   rows.push_back({"aniso", "Фильтрация текстур",
                   {{"-1", "как в игре"}, {"0", "выкл"}, {"3", "4x"}, {"5", "16x"}}, "-1", "-1", "-1"});
-  rows.push_back({"vsync", "Вертикальная синхронизация",
-                  {{"false", "выкл"}, {"true", "вкл"}}, "false", "false", "false"});
   rows.push_back({"gamma", "Точность цвета",
                   {{"false", "быстрая"}, {"true", "полная"}}, "false", "false", "true"});
   return rows;
@@ -284,11 +290,6 @@ namespace fc3 {
 
 std::filesystem::path Launch(const std::filesystem::path& game, const std::filesystem::path& cache,
                              const std::filesystem::path& overrides) {
-  // The game's file names, to see which languages this disc carries.
-  std::error_code ec;
-  for (std::filesystem::recursive_directory_iterator it(game, ec), end; !ec && it != end; it.increment(ec)) {
-    std::fprintf(stderr, "file: %s\n", it->path().lexically_relative(game).c_str());
-  }
   const std::vector<Option> options = ReadOptions(game);
   NSString* warning = options.empty()
                           ? @"Настройки игры не прочитаны: проверь, что папка game на месте."
@@ -306,7 +307,7 @@ std::filesystem::path Launch(const std::filesystem::path& game, const std::files
   setenv("FC3_RES", chosen["res"].c_str(), 1);
   setenv("FC3_FRAME_US", chosen["fps"].c_str(), 1);
   std::ofstream(overrides, std::ios::trunc)
-      << "[gpu]\nvsync = " << chosen["vsync"] << "\nanisotropic_override = " << chosen["aniso"]
+      << "[gpu]\nvsync = false\nanisotropic_override = " << chosen["aniso"]
       << "\n\n[kernel]\nuser_language = " << chosen["lang"] << "\n\n[gpu.xenos]\ngamma_render_target_as_unorm16 = " << chosen["gamma"] << "\n";
 
   std::map<std::string, std::string> graphics;
@@ -314,6 +315,11 @@ std::filesystem::path Launch(const std::filesystem::path& game, const std::files
   for (const Option& option : options) {
     graphics[option.name] = chosen[option.name];
     changed = changed || chosen[option.name] != option.original;
+  }
+  for (const auto& [key, off] :
+       {std::pair{"clean.ao", "0"}, {"clean.decals", "game"}, {"clean.small", "1"}, {"clean.post", "0"}}) {
+    graphics[key] = chosen[key];
+    changed = changed || chosen[key] != off;
   }
   if (!changed) return game;
   return ApplyProfile(game, cache, graphics, std::max(1, std::atoi(chosen["shadowsize"].c_str())));

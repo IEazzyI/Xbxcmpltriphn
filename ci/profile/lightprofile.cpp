@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <cstdio>
+#include <functional>
 #include <cstring>
 #include <fstream>
 #include <regex>
@@ -49,26 +51,18 @@ void PutBig(Bytes& b, size_t at, uint32_t v) {
   for (int i = 0; i < 4; ++i) b[at + i] = uint8_t(v >> (24 - 8 * i));
 }
 
-// Shrinks the shadow map sizes of one ShadowQuality entry.
-void ShrinkShadowMaps(std::string& xml, const std::string& id, int divisor) {
-  const size_t begin = xml.find("<ShadowQuality"), end = xml.find("</ShadowQuality>");
-  if (begin == std::string::npos || end == std::string::npos) return;
+// The attributes of one entry of a section, for example <Post> / <quality id="xenon" ...>.
+void EditEntry(std::string& xml, const std::string& section, const std::string& id,
+               const std::function<void(std::string&)>& change) {
+  const size_t begin = xml.find("<" + section + ">"), end = xml.find("</" + section + ">");
+  if (begin == std::string::npos || end == std::string::npos || end < begin) return;
   std::smatch entry;
-  const std::string section = xml.substr(begin, end - begin);
-  if (!std::regex_search(section, entry, std::regex("<quality\\s+id=\"" + id + "\"[^>]*>"))) return;
-  const std::string tag = entry.str();
-  std::string result;
-  const std::regex size(R"rx((\w*(?:MapSize|Resolution)\w*=")(\d+)("))rx", std::regex::icase);
-  size_t last = 0;
-  for (std::sregex_iterator it(tag.begin(), tag.end(), size), none; it != none; ++it) {
-    const unsigned long value = std::stoul((*it)[2].str());
-    result += tag.substr(last, it->position() - last) + (*it)[1].str() +
-              std::to_string(value >= 512 ? value / divisor : value) + (*it)[3].str();
-    last = it->position() + it->length();
-  }
-  result += tag.substr(last);
-  std::fprintf(stderr, "profile: shadows %s\n", result.c_str());
-  xml.replace(begin + entry.position(), tag.size(), result);
+  const std::string body = xml.substr(begin, end - begin);
+  if (!std::regex_search(body, entry, std::regex("<quality\\s+id=\"" + id + "\"[^>]*>"))) return;
+  std::string tag = entry.str();
+  change(tag);
+  std::fprintf(stderr, "profile: %s %s\n", section.c_str(), tag.c_str());
+  xml.replace(begin + entry.position(), entry.length(), tag);
 }
 
 // The single player and split screen entries of the render quality list.
@@ -95,6 +89,14 @@ void SetAttribute(std::string& tag, const std::string& name, const std::string& 
   tag = std::regex_replace(tag, std::regex("(\\s" + name + "=\")[^\"]*\""), "$01" + value + "\"");
 }
 
+void Scale(std::string& tag, const std::string& name, double factor) {
+  const std::string value = Attribute(tag, name);
+  if (value.empty()) return;
+  char text[32];
+  std::snprintf(text, sizeof text, "%g", std::atof(value.c_str()) * factor);
+  SetAttribute(tag, name, text);
+}
+
 std::string Edit(const std::string& xml, const std::map<std::string, std::string>& choices,
                  int shadow_divisor) {
   const Entries found = FindEntries(xml);
@@ -110,7 +112,48 @@ std::string Edit(const std::string& xml, const std::map<std::string, std::string
   }
   std::fprintf(stderr, "profile: graphics %s\n", tag.c_str());
   std::string result = found.full.prefix().str() + tag + found.full.suffix().str();
-  if (shadow_divisor > 1) ShrinkShadowMaps(result, Attribute(tag, "ShadowQuality"), shadow_divisor);
+
+  // The launcher's clean-up switches change the chosen entries themselves.
+  const auto chosen = [&choices](const char* key) {
+    const auto it = choices.find(key);
+    return it == choices.end() ? std::string() : it->second;
+  };
+  const bool no_ao = chosen("clean.ao") == "1", no_post = chosen("clean.post") == "1";
+  const std::string decals = chosen("clean.decals"), small = chosen("clean.small");
+  EditEntry(result, "Post", Attribute(tag, "PostFxQuality"), [&](std::string& entry) {
+    if (no_ao) SetAttribute(entry, "SSAOLevel", "0");
+    if (no_post) {
+      for (const char* name : {"FXAALevel", "GameDepthOfField", "MotionBlur"}) {
+        SetAttribute(entry, name, "0");
+      }
+    }
+  });
+  if (no_ao) {
+    // The darkening under trees: full sky visibility means none.
+    SetAttribute(result, "AmbientSkyOcclusionMinVisibility", "1");
+    SetAttribute(result, "AmbientSkyOcclusionDynamicMinVisibility", "1");
+  }
+  EditEntry(result, "Geometry", Attribute(tag, "GeometryQuality"), [&](std::string& entry) {
+    if (decals == "few" || decals == "none") {
+      SetAttribute(entry, "MaxDecalCount", decals == "few" ? "40" : "1");
+      SetAttribute(entry, "MaxDecalCountPerType", decals == "few" ? "10" : "1");
+    }
+    // Small things stop being drawn sooner as they get farther away.
+    const double factor = std::max(1, std::atoi(small.c_str()));
+    if (factor > 1) {
+      for (const char* name : {"SceneObjectMinSize", "ClusterObjectMinSize"}) {
+        Scale(entry, name, factor);
+      }
+    }
+  });
+  if (shadow_divisor > 1) {
+    EditEntry(result, "Shadow", Attribute(tag, "ShadowQuality"), [&](std::string& entry) {
+      for (const char* name : {"ShadowMapSize", "CascadedShadowMapSize"}) {
+        const int value = std::atoi(Attribute(entry, name).c_str());
+        if (value >= 512) SetAttribute(entry, name, std::to_string(value / shadow_divisor));
+      }
+    });
+  }
   return result;
 }
 
@@ -259,7 +302,10 @@ std::vector<std::string> Values(const std::string& xml, const std::string& name)
       values.push_back(value);
     }
   };
-  const size_t begin = xml.find("<" + name + ">"), end = xml.find("</" + name + ">");
+  // "ShadowQuality" lists its entries under <Shadow>, and so on; post effects under <Post>.
+  const std::string section_name =
+      name == "PostFxQuality" ? "Post" : name.substr(0, name.rfind("Quality"));
+  const size_t begin = xml.find("<" + section_name + ">"), end = xml.find("</" + section_name + ">");
   if (begin != std::string::npos && end != std::string::npos && begin < end) {
     const std::string section = xml.substr(begin, end - begin);
     const std::regex id(R"rx(<quality\s+id="([^"]*)")rx");
