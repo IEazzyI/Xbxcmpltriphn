@@ -55,6 +55,7 @@ jobs:
       - name: Check the graphics profile code
         run: |
           cmake -G Ninja -S ci/profile -B work/profile-check -DFC3_XZ="$PWD/work/xz" \
+            -DFC3_FFMPEG_DIR="$PWD/work/ffmpeg-ios" \
             -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT=iphoneos \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 -DCMAKE_BUILD_TYPE=Release
           cmake --build work/profile-check --target fc3profile

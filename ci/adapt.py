@@ -76,12 +76,28 @@ profile = Path(__file__).resolve().parent / "profile"
 with open(fc3 / "ios/CMakeLists.txt", "a") as cmake:
     cmake.write(f'''
 set(FC3_XZ "{fc3.resolve().parent / "xz"}")
+set(FC3_FFMPEG_DIR "{fc3.resolve().parent / "ffmpeg-ios"}")
 add_subdirectory("{profile}" fc3profile EXCLUDE_FROM_ALL)
 target_link_libraries(FarCry3Mobile PRIVATE fc3profile)
 ''')
 # Internal resolution chosen in the launcher (ci/lowres.py).
 subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "lowres.py"),
                 str(fc3 / "generated/default")], check=True)
+
+# The sound of the opening film: upstream puts a file cut from the disc into the app. Here the
+# phone cuts it from the player's own files (ci/profile/opening.cpp) and names it in FC3_OPENING.
+opening = fc3 / "src/opening_audio.cpp"
+sound = opening.read_text()
+for old, new in (('auto path = BundleResources() / "opening-en.pcm";',
+                  'const char* chosen = std::getenv("FC3_OPENING");\n'
+                  '      if (!chosen) return;\n'
+                  '      const std::string path = chosen;\n'
+                  '      std::fprintf(stderr, "intro: the film is playing, sound from %s\\n", chosen);'),
+                 ('#include <array>\n', '#include <array>\n#include <cstdlib>\n#include <string>\n')):
+    if sound.count(old) != 1:
+        sys.exit(f"adapt.py: opening_audio.cpp has no {old!r}")
+    sound = sound.replace(old, new)
+opening.write_text(sound)
 
 # The screen pad and a controller plugged in later must both drive player one.
 toml = fc3 / "ios/FarCry3.toml"

@@ -14,6 +14,7 @@ test "$(git -C sdk rev-parse HEAD)" = "$SDK_REV"
 git -C sdk submodule update --init --depth 1 --jobs 4
 # Reads and writes the game's LZMA entries (ci/profile).
 git clone -q --depth 1 --branch v5.8.1 https://github.com/tukaani-project/xz.git xz
+bash ../ci/ffmpeg.sh
 
 # Unpatched copy for the code generator that runs on the Mac itself.
 cp -R sdk sdk-host

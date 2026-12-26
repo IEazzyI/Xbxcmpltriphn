@@ -14,7 +14,11 @@ target_link_libraries(fc3profile PRIVATE liblzma)
 if(APPLE)
   enable_language(OBJCXX)
   set(CMAKE_OBJCXX_STANDARD 23)
-  target_sources(fc3profile PRIVATE launcher.mm)
+  target_sources(fc3profile PRIVATE launcher.mm opening.cpp)
+  # The Bink sound decoders built by ci/ffmpeg.sh.
+  target_include_directories(fc3profile PRIVATE "${FC3_FFMPEG_DIR}/include")
+  target_link_libraries(fc3profile PUBLIC "${FC3_FFMPEG_DIR}/lib/libavformat.a"
+    "${FC3_FFMPEG_DIR}/lib/libavcodec.a" "${FC3_FFMPEG_DIR}/lib/libavutil.a")
   set_source_files_properties(launcher.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
   target_link_libraries(fc3profile PUBLIC "-framework UIKit" "-framework Foundation")
 endif()
