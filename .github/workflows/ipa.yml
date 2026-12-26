@@ -49,7 +49,7 @@ jobs:
           xcrun -sdk iphoneos clang++ -arch arm64 -miphoneos-version-min=18.0 -std=c++23 -fobjc-arc \
             -dynamiclib -I work/sdk/thirdparty/sdl3/include ci/touchpad/touchpad.mm -o work/touchpad.dylib \
             -framework UIKit -framework GameController -framework QuartzCore \
-            -framework CoreGraphics -framework Foundation > work/link.log 2>&1 || true
+            -framework CoreGraphics -framework Foundation -framework Metal > work/link.log 2>&1 || true
           if grep -E '^  "' work/link.log | grep -v '"_SDL_'; then exit 1; fi
           grep -q '"_SDL_' work/link.log   # the only reason it may fail
       - name: Check the graphics profile code
