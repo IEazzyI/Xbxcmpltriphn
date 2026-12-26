@@ -54,6 +54,7 @@ std::vector<Row> Rows(const std::vector<fc3::Option>& options) {
   std::vector<Row> rows = {
       // XLanguage ids. The game has it only if its disc does.
       {"lang", "Язык игры", {{"12", "русский"}, {"1", "английский"}}, "12", "12", "12"},
+      {"hoist", "Ускорение отрисовки (опыт)", {{"1", "вкл"}, {"0", "выкл"}}, "1", "1", "1"},
       {"res", "Разрешение",
        {{"0", "1280×720"}, {"1", "960×540 (опыт 1)"}, {"2", "960×540 (опыт 2)"}}, "0", "0", "0"},
       {"fps", "Ограничение FPS",
@@ -70,7 +71,7 @@ std::vector<Row> Rows(const std::vector<fc3::Option>& options) {
     }
   }
   // Clean-up: things that change the look, not the game.
-  rows.push_back({"clean.ao", "Убрать затенение (AO)", {{"1", "да"}, {"0", "нет"}}, "1", "1", "0"});
+  rows.push_back({"clean.ao", "Затенение (AO)", {{"1", "убрать"}, {"0", "оставить"}}, "1", "1", "0"});
   rows.push_back({"clean.decals", "Декали (следы, пятна)",
                   {{"none", "убрать"}, {"few", "мало"}, {"game", "как в игре"}}, "none", "none", "game"});
   rows.push_back({"clean.small", "Мелкие объекты вдали",
@@ -165,7 +166,7 @@ NSString* Text(const std::string& text) { return [NSString stringWithUTF8String:
 
 - (void)preset:(int)which {
   for (const Row& row : _rows) {
-    if (row.key == "lang") continue;  // not a graphics setting
+    if (row.key == "lang" || row.key == "hoist") continue;  // not a graphics setting
     _chosen[row.key] = which == 0 ? row.fast : which == 1 ? row.balanced : row.original;
   }
   [self refresh];
@@ -304,6 +305,7 @@ std::filesystem::path Launch(const std::filesystem::path& game, const std::files
   for (const auto& [key, value] : chosen) {
     std::fprintf(stderr, "launcher: %s = %s\n", key.c_str(), value.c_str());
   }
+  setenv("FC3_HOIST", chosen["hoist"].c_str(), 1);
   setenv("FC3_RES", chosen["res"].c_str(), 1);
   setenv("FC3_FRAME_US", chosen["fps"].c_str(), 1);
   std::ofstream(overrides, std::ios::trunc)

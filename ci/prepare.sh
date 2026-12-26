@@ -43,6 +43,8 @@ python3 ../ci/perf.py sdk
 python3 ../ci/texskip.py sdk
 # Temporary: what costs the most in a heavy frame.
 python3 ../ci/diag.py sdk
+# Guest memory uploads go ahead of the drawing (launcher switch).
+python3 ../ci/hoist.py sdk
 
 curl -fL --retry 2 -o MoltenVK-ios.tar \
   https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.1/MoltenVK-ios.tar
