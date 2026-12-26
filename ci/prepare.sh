@@ -45,6 +45,9 @@ python3 ../ci/texskip.py sdk
 python3 ../ci/diag.py sdk
 # Guest memory uploads go ahead of the drawing (launcher switch).
 python3 ../ci/hoist.py sdk
+# Frame generation x2 and the test swap chain size (launcher switches).
+python3 ../ci/framegen.py sdk
+python3 ../ci/swapsize.py sdk
 
 curl -fL --retry 2 -o MoltenVK-ios.tar \
   https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.1/MoltenVK-ios.tar

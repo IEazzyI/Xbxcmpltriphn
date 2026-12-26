@@ -1,0 +1,86 @@
+#version 450
+// Block matching between the previous and the current frame.
+// motion[i] is d, in guest pixels, such that current(p) ~ previous(p + d).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D previousFrame;
+layout(set = 0, binding = 1) uniform sampler2D currentFrame;
+layout(set = 0, binding = 2, std430) buffer Fine { vec2 fine[]; };
+layout(set = 0, binding = 3, std430) buffer Coarse { vec2 coarse[]; };
+layout(push_constant) uniform Constants {
+  ivec2 size;    // guest frame in pixels
+  ivec2 fineGrid;
+  ivec2 coarseGrid;
+  int level;     // 0 - large blocks, 1 - small blocks seeded by level 0
+};
+
+const vec3 kLuma = vec3(0.299, 0.587, 0.114);
+
+// Mean absolute luma difference over an 8x8 lattice of the block.
+float cost(vec2 origin, float stride, vec2 d) {
+  float sum = 0.0;
+  for (int y = 0; y < 8; ++y) {
+    for (int x = 0; x < 8; ++x) {
+      vec2 p = origin + (vec2(x, y) + 0.5) * stride;
+      float c = dot(textureLod(currentFrame, p / vec2(size), 0.0).rgb, kLuma);
+      float q = dot(textureLod(previousFrame, (p + d) / vec2(size), 0.0).rgb, kLuma);
+      sum += abs(c - q);
+    }
+  }
+  return sum / 64.0;
+}
+
+void main() {
+  ivec2 block = ivec2(gl_GlobalInvocationID.xy);
+  ivec2 grid = level == 0 ? coarseGrid : fineGrid;
+  if (any(greaterThanEqual(block, grid))) return;
+  float blockSize = level == 0 ? 64.0 : 16.0;
+  vec2 origin = vec2(block) * blockSize;
+  float stride = blockSize / 8.0;
+
+  vec2 best = vec2(0.0);
+  // A small bias keeps flat areas still instead of following noise.
+  float bestCost = cost(origin, stride, best) - 0.004;
+
+  if (level == 0) {
+    for (int y = -6; y <= 6; ++y) {
+      for (int x = -16; x <= 16; ++x) {
+        vec2 d = vec2(x, y) * 10.0;
+        float c = cost(origin, stride, d) + length(d) * 0.00006;
+        if (c < bestCost) { bestCost = c; best = d; }
+      }
+    }
+    for (float step = 4.0; step >= 2.0; step *= 0.5) {
+      vec2 centre = best;
+      for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+          vec2 d = centre + vec2(x, y) * step;
+          float c = cost(origin, stride, d) + length(d) * 0.00006;
+          if (c < bestCost) { bestCost = c; best = d; }
+        }
+      }
+    }
+    coarse[block.y * coarseGrid.x + block.x] = best;
+    return;
+  }
+
+  ivec2 parent = block / 4;
+  for (int y = -1; y <= 1; ++y) {
+    for (int x = -1; x <= 1; ++x) {
+      ivec2 n = clamp(parent + ivec2(x, y), ivec2(0), coarseGrid - 1);
+      vec2 d = coarse[n.y * coarseGrid.x + n.x];
+      float c = cost(origin, stride, d) + length(d) * 0.00003;
+      if (c < bestCost) { bestCost = c; best = d; }
+    }
+  }
+  for (float step = 4.0; step >= 1.0; step *= 0.5) {
+    vec2 centre = best;
+    for (int y = -1; y <= 1; ++y) {
+      for (int x = -1; x <= 1; ++x) {
+        vec2 d = centre + vec2(x, y) * step;
+        float c = cost(origin, stride, d) + length(d) * 0.00003;
+        if (c < bestCost) { bestCost = c; best = d; }
+      }
+    }
+  }
+  fine[block.y * fineGrid.x + block.x] = best;
+}

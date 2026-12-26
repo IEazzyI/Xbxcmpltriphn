@@ -70,7 +70,7 @@ with open(fc3 / "ios/CMakeLists.txt", "a") as cmake:
 target_sources(FarCry3Mobile PRIVATE "{touchpad}")
 set_source_files_properties("{touchpad}" PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 target_link_libraries(FarCry3Mobile PRIVATE "-framework UIKit" "-framework GameController" "-framework QuartzCore"
-  "-framework CoreGraphics" "-framework Foundation")
+  "-framework CoreGraphics" "-framework Foundation" "-framework Metal")
 ''')
 profile = Path(__file__).resolve().parent / "profile"
 with open(fc3 / "ios/CMakeLists.txt", "a") as cmake:
@@ -104,6 +104,8 @@ toml.write_text(settings + "\n[hid]\nshared_pads = true\n")
 plist = fc3 / "ios/Info.plist"
 info = plistlib.loads(plist.read_bytes())
 info["UIFileSharingEnabled"] = True
+# 120 Hz steps, so generated frames can be placed half way between the real ones.
+info["CADisableMinimumFrameDurationOnPhone"] = True
 # iOS Game Mode: the game gets priority for the processor and graphics.
 info["LSApplicationCategoryType"] = "public.app-category.action-games"
 info["LSSupportsGameMode"] = True

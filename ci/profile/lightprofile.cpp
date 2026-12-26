@@ -112,6 +112,17 @@ std::string Edit(const std::string& xml, const std::map<std::string, std::string
   }
   std::fprintf(stderr, "profile: graphics %s\n", tag.c_str());
   std::string result = found.full.prefix().str() + tag + found.full.suffix().str();
+  // "cfg.Name" is an attribute of the whole configuration, the <Profile> tag.
+  if (const size_t begin = result.find("<Profile"); begin != std::string::npos) {
+    const size_t length = result.find('>', begin) + 1 - begin;
+    std::string root = result.substr(begin, length);
+    for (const auto& [name, value] : choices) {
+      if (name.rfind("cfg.", 0) == 0 && name != "cfg.SkipMips") {
+        SetAttribute(root, name.substr(4), value);
+      }
+    }
+    result.replace(begin, length, root);
+  }
 
   // The launcher's clean-up switches change the chosen entries themselves.
   const auto chosen = [&choices](const char* key) {
@@ -146,6 +157,11 @@ std::string Edit(const std::string& xml, const std::map<std::string, std::string
       }
     }
   });
+  if (chosen("cfg.SkipMips") == "1") {
+    // Start textures one level down: less memory, less sharp.
+    EditEntry(result, "TextureResolution", Attribute(tag, "TextureResolutionQuality"),
+              [](std::string& entry) { SetAttribute(entry, "SkipMips", "1"); });
+  }
   if (shadow_divisor > 1) {
     EditEntry(result, "Shadow", Attribute(tag, "ShadowQuality"), [&](std::string& entry) {
       for (const char* name : {"ShadowMapSize", "CascadedShadowMapSize"}) {
@@ -283,7 +299,7 @@ void Clone(const fs::path& from, const fs::path& to) {
 // Changes when the game folder is replaced or the choices do.
 std::string Stamp(const fs::path& game, const std::map<std::string, std::string>& choices,
                   int shadow_divisor) {
-  std::string stamp = "3 " + game.string();
+  std::string stamp = "4 " + game.string();
   for (const char* name : kArchives) {
     for (const char* extension : {".fat", ".dat"}) {
       stamp += " " + std::to_string(fs::file_size(Find(game, std::string(name) + extension)));

@@ -1,11 +1,18 @@
 // On-screen gamepad, shown only while no real controller is connected.
 #import <GameController/GameController.h>
+#import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
 
+#include <dlfcn.h>
+#include <mach/mach.h>
+#include <os/proc.h>
+
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 #include "vpad.h"
 
@@ -224,6 +231,78 @@ static UIBezierPath* Circle(CGPoint c, CGFloat r) {
 
 static FC3PadView* g_view;
 
+// Frames the game drew and frames made between them, counted inside the emulator's graphics
+// library (ci/framegen.py). Looked up by name, as that library is not linked here directly.
+static std::atomic<uint64_t>* Frames() {
+  static auto* frames = static_cast<std::atomic<uint64_t>*>(dlsym(RTLD_DEFAULT, "fc3_frames"));
+  static std::atomic<uint64_t> none[2];
+  return frames ? frames : none;
+}
+
+// The monitor in the top left: frame rate, memory, heat. Also written to boot-log.txt.
+static void Monitor(UIWindow* window) {
+  static UILabel* label;
+  static uint64_t lastGame, lastMade;
+  static CFTimeInterval lastTime;
+  static int reports;
+  const CFTimeInterval now = CACurrentMediaTime();
+  if (now - lastTime < 1.0) {
+    if (label) [window bringSubviewToFront:label];
+    return;
+  }
+  const uint64_t game = Frames()[0].load(), made = Frames()[1].load();
+  const double gameRate = (game - lastGame) / (now - lastTime);
+  const double madeRate = (made - lastMade) / (now - lastTime);
+  lastGame = game;
+  lastMade = made;
+  lastTime = now;
+
+  task_vm_info_data_t info = {};
+  mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+  double used = 0;
+  if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) ==
+      KERN_SUCCESS) {
+    used = info.phys_footprint / 1048576.0;
+  }
+  const double left = os_proc_available_memory() / 1048576.0;
+  static id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+  const double video = device.currentAllocatedSize / 1048576.0;
+  NSProcessInfo* process = NSProcessInfo.processInfo;
+  const int heat = static_cast<int>(process.thermalState);
+  if (reports++ % 10 == 0) {
+    std::fprintf(stderr,
+                 "perf: fps=%.1f made=%.1f ram=%.0fMB free=%.0fMB gpumem=%.0fMB thermal=%d "
+                 "lowpower=%d\n",
+                 gameRate, madeRate, used, left, video, heat, process.lowPowerModeEnabled ? 1 : 0);
+    std::fflush(stderr);
+  }
+
+  const char* wanted = std::getenv("FC3_HUD");
+  if (!wanted || wanted[0] != '1') return;
+  if (!label) {
+    label = [[UILabel alloc] init];
+    label.font = [UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightMedium];
+    label.textColor = UIColor.whiteColor;
+    label.backgroundColor = [UIColor colorWithWhite:0 alpha:0.5];
+    label.numberOfLines = 0;
+    label.userInteractionEnabled = NO;
+    label.layer.cornerRadius = 6;
+    label.clipsToBounds = YES;
+  }
+  if (label.superview != window) [window addSubview:label];
+  NSArray<NSString*>* heats = @[ @"норма", @"тёплый", @"горячий", @"перегрев" ];
+  NSString* rate = madeRate > 0.5 ? [NSString stringWithFormat:@"ФПС %.0f  (на экране %.0f)",
+                                                               gameRate, gameRate + madeRate]
+                                  : [NSString stringWithFormat:@"ФПС %.0f", gameRate];
+  label.text = [NSString stringWithFormat:@" %@ \n ОЗУ %.0f МБ, свободно %.0f \n Видеопамять %.0f МБ \n Нагрев: %@%@ ",
+                                          rate, used, left, video, heats[std::clamp(heat, 0, 3)],
+                                          process.lowPowerModeEnabled ? @", энергосбережение!" : @""];
+  [label sizeToFit];
+  label.frame = CGRectMake(window.safeAreaInsets.left + 90, 6, label.frame.size.width + 4,
+                           label.frame.size.height + 4);
+  [window bringSubviewToFront:label];
+}
+
 static UIWindow* GameWindow() {
   int count = 0;
   SDL_Window** windows = SDL_GetWindows(&count);
@@ -238,16 +317,10 @@ static UIWindow* GameWindow() {
 
 // Polled, so it does not matter in which order the game, SDL and iOS come up.
 static void Update() {
-  // Goes to boot-log.txt: a hot phone slows itself down, which looks like a slow game.
-  static int ticks = 0;
-  if (ticks++ % 20 == 0) {
-    NSProcessInfo* process = NSProcessInfo.processInfo;
-    std::fprintf(stderr, "perf: thermal=%d lowpower=%d\n", static_cast<int>(process.thermalState),
-                 process.lowPowerModeEnabled ? 1 : 0);
-    std::fflush(stderr);
-  }
   UIWindow* window = GameWindow();
-  if (!window || !SDL_WasInit(SDL_INIT_GAMEPAD)) return;
+  if (!window) return;
+  Monitor(window);
+  if (!SDL_WasInit(SDL_INIT_GAMEPAD)) return;
   if (GCController.controllers.count > 0) {
     [g_view releaseAll];
     g_view.hidden = YES;
