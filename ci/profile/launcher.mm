@@ -52,6 +52,8 @@ std::string Label(const fc3::Option& option, const std::string& value) {
 
 std::vector<Row> Rows(const std::vector<fc3::Option>& options) {
   std::vector<Row> rows = {
+      // XLanguage ids. The game has it only if its disc does.
+      {"lang", "Язык игры", {{"12", "русский"}, {"1", "английский"}}, "12", "12", "12"},
       {"res", "Разрешение",
        {{"0", "1280×720"}, {"1", "960×540 (опыт 1)"}, {"2", "960×540 (опыт 2)"}}, "0", "0", "0"},
       {"fps", "Ограничение FPS",
@@ -157,6 +159,7 @@ NSString* Text(const std::string& text) { return [NSString stringWithUTF8String:
 
 - (void)preset:(int)which {
   for (const Row& row : _rows) {
+    if (row.key == "lang") continue;  // not a graphics setting
     _chosen[row.key] = which == 0 ? row.fast : which == 1 ? row.balanced : row.original;
   }
   [self refresh];
@@ -281,6 +284,11 @@ namespace fc3 {
 
 std::filesystem::path Launch(const std::filesystem::path& game, const std::filesystem::path& cache,
                              const std::filesystem::path& overrides) {
+  // The game's file names, to see which languages this disc carries.
+  std::error_code ec;
+  for (std::filesystem::recursive_directory_iterator it(game, ec), end; !ec && it != end; it.increment(ec)) {
+    std::fprintf(stderr, "file: %s\n", it->path().lexically_relative(game).c_str());
+  }
   const std::vector<Option> options = ReadOptions(game);
   NSString* warning = options.empty()
                           ? @"Настройки игры не прочитаны: проверь, что папка game на месте."
@@ -299,7 +307,7 @@ std::filesystem::path Launch(const std::filesystem::path& game, const std::files
   setenv("FC3_FRAME_US", chosen["fps"].c_str(), 1);
   std::ofstream(overrides, std::ios::trunc)
       << "[gpu]\nvsync = " << chosen["vsync"] << "\nanisotropic_override = " << chosen["aniso"]
-      << "\n\n[gpu.xenos]\ngamma_render_target_as_unorm16 = " << chosen["gamma"] << "\n";
+      << "\n\n[kernel]\nuser_language = " << chosen["lang"] << "\n\n[gpu.xenos]\ngamma_render_target_as_unorm16 = " << chosen["gamma"] << "\n";
 
   std::map<std::string, std::string> graphics;
   bool changed = chosen["shadowsize"] != "1" && !chosen["shadowsize"].empty();
