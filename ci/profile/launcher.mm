@@ -136,6 +136,8 @@ std::vector<Row> Rows(const std::vector<fc3::Option>& options) {
 
       {extra, "hoist", "Ускорение отрисовки", "Если пропадают предметы — выключи",
        {{"1", "вкл"}, {"0", "выкл"}}, "1", "1", "1", "1"},
+      {extra, "area", "Пропускать пустую часть кадра", "Картинка та же. Сбои — выключи",
+       {{"1", "вкл"}, {"0", "выкл"}}, "1", "1", "1", "1"},
       {extra, "psubmit", "Параллельная отправка команд", "Опыт: может дать пару кадров",
        {{"0", "выкл"}, {"1", "вкл"}}, "0", "0", "0", "0"},
       {extra, "memexport", "Синхронизация с видеочипом", "Быстрая может ломать эффекты",
@@ -249,7 +251,8 @@ static UIStackView* Stack(UILayoutConstraintAxis axis, CGFloat spacing, NSArray<
 - (void)preset:(int)which {
   for (const Row& row : _rows) {
     // Not graphics settings.
-    if (row.key == "lang" || row.key == "hud" || row.key == "hoist" || row.key == "psubmit")
+    if (row.key == "lang" || row.key == "hud" || row.key == "hoist" || row.key == "psubmit" ||
+        row.key == "area")
       continue;
     _chosen[row.key] = which == 0   ? row.fast
                        : which == 1 ? row.balanced
@@ -438,6 +441,7 @@ std::filesystem::path Launch(const std::filesystem::path& game, const std::files
     std::fprintf(stderr, "launcher: %s = %s\n", key.c_str(), value.c_str());
   }
   setenv("FC3_HOIST", chosen["hoist"].c_str(), 1);
+  setenv("FC3_AREA", chosen["area"].c_str(), 1);
   // MoltenVK turns the commands into Metal ones on the submitting thread unless told otherwise.
   // Read when the Vulkan instance is made, which is after this.
   setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", chosen["psubmit"] == "1" ? "0" : "1", 1);
