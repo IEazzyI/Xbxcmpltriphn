@@ -133,8 +133,11 @@ std::string Edit(const std::string& xml, const std::map<std::string, std::string
   const std::string decals = chosen("clean.decals"), small = chosen("clean.small");
   EditEntry(result, "Post", Attribute(tag, "PostFxQuality"), [&](std::string& entry) {
     if (no_ao) SetAttribute(entry, "SSAOLevel", "0");
+    // Edge smoothing is its own switch: without it the map and thin things break into pixels.
+    // The split screen entry has it off, so it is also switched on here.
+    if (const std::string fxaa = chosen("fxaa"); !fxaa.empty()) SetAttribute(entry, "FXAALevel", fxaa);
     if (no_post) {
-      for (const char* name : {"FXAALevel", "GameDepthOfField", "MotionBlur"}) {
+      for (const char* name : {"GameDepthOfField", "MotionBlur"}) {
         SetAttribute(entry, name, "0");
       }
     }
@@ -299,7 +302,7 @@ void Clone(const fs::path& from, const fs::path& to) {
 // Changes when the game folder is replaced or the choices do.
 std::string Stamp(const fs::path& game, const std::map<std::string, std::string>& choices,
                   int shadow_divisor) {
-  std::string stamp = "4 " + game.string();
+  std::string stamp = "5 " + game.string();
   for (const char* name : kArchives) {
     for (const char* extension : {".fat", ".dat"}) {
       stamp += " " + std::to_string(fs::file_size(Find(game, std::string(name) + extension)));

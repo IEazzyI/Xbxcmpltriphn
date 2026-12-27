@@ -122,7 +122,10 @@ std::vector<Row> Rows(const std::vector<fc3::Option>& options) {
        {{"none", "убрать"}, {"few", "мало"}, {"game", "как в игре"}}, "none", "none", "none", "game"},
       {clean, "clean.small", "Мелкие предметы вдали", "",
        {{"3", "убирать сильно"}, {"2", "убирать"}, {"1", "как в игре"}}, "3", "2", "3", "1"},
-      {clean, "clean.post", "Размытие и сглаживание", "Без них картинка резче",
+      {picture, "fxaa", "Сглаживание краёв (FXAA)", "Без него видны пиксели, особенно на карте",
+       {{"1", "вкл"}, {"0", "выкл"}}, "1", "1", "1", "1"},
+
+      {clean, "clean.post", "Размытие в движении и вдали", "Без него картинка резче",
        {{"1", "убрать"}, {"0", "как в игре"}}, "1", "1", "1", "0"},
 
       {memory, "texmem", "Память под текстуры", "Больше — реже подгрузки, меньше — не вылетает",
@@ -249,11 +252,17 @@ static UIStackView* Stack(UILayoutConstraintAxis axis, CGFloat spacing, NSArray<
 - (void)preset:(int)which {
   for (const Row& row : _rows) {
     // Not graphics settings.
-    if (row.key == "lang" || row.key == "intro" || row.key == "hud" || row.key == "hoist" || row.key == "swap") continue;
+    if (row.key == "lang" || row.key == "intro" || row.key == "hud" || row.key == "hoist") continue;
     _chosen[row.key] = which == 0   ? row.fast
                        : which == 1 ? row.balanced
                        : which == 2 ? row.memory
+                       : which == 4 ? row.fast
                                     : row.original;
+  }
+  // Against heat: the fast choices, fewer frames and fewer pixels on the way to the screen.
+  if (which == 4) {
+    _chosen["fps"] = "41666";
+    _chosen["swap"] = "1";
   }
   [self refresh];
 }
@@ -302,6 +311,7 @@ static UIStackView* Stack(UILayoutConstraintAxis axis, CGFloat spacing, NSArray<
     [self button:@"Быстро" action:^{ [weak preset:0]; }],
     [self button:@"Баланс" action:^{ [weak preset:1]; }],
     [self button:@"Мало памяти" action:^{ [weak preset:2]; }],
+    [self button:@"Меньше нагрев" action:^{ [weak preset:4]; }],
     [self button:@"Как в игре" action:^{ [weak preset:3]; }]
   ]);
   presets.distribution = UIStackViewDistributionFillProportionally;
@@ -345,7 +355,7 @@ static UIStackView* Stack(UILayoutConstraintAxis axis, CGFloat spacing, NSArray<
                                     }]];
 
   // Title, presets and "Play" on the left; the settings scroll on the right.
-  UIStackView* side = Stack(UILayoutConstraintAxisVertical, 10, @[ title, subtitle ]);
+  UIStackView* side = Stack(UILayoutConstraintAxisVertical, 4, @[ title, subtitle ]);
   presets.axis = UILayoutConstraintAxisVertical;
   presets.distribution = UIStackViewDistributionFill;
   UIScrollView* scroll = [[UIScrollView alloc] init];
@@ -362,7 +372,7 @@ static UIStackView* Stack(UILayoutConstraintAxis axis, CGFloat spacing, NSArray<
     [side.topAnchor constraintEqualToAnchor:safe.topAnchor constant:14],
     [side.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:8],
     [side.widthAnchor constraintEqualToConstant:180],
-    [presets.topAnchor constraintEqualToAnchor:side.bottomAnchor constant:16],
+    [presets.topAnchor constraintEqualToAnchor:side.bottomAnchor constant:8],
     [presets.leadingAnchor constraintEqualToAnchor:side.leadingAnchor],
     [presets.widthAnchor constraintEqualToAnchor:side.widthAnchor],
     [_playButton.leadingAnchor constraintEqualToAnchor:side.leadingAnchor],
@@ -474,6 +484,7 @@ std::filesystem::path Launch(const std::filesystem::path& game, const std::files
                                  {"clean.decals", "game"},
                                  {"clean.small", "1"},
                                  {"clean.post", "0"},
+                                 {"fxaa", "1"},
                                  {"cfg.Quality", "high"},
                                  {"cfg.MaxFps", "9999"},
                                  {"cfg.MaxShadersToPreload", "2000"},
