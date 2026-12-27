@@ -74,11 +74,6 @@ std::vector<Row> Rows(const std::vector<fc3::Option>& options) {
       // XLanguage ids. The game has it only if its disc does.
       {general, "lang", "Язык игры", "Русский есть, только если он есть на диске",
        {{"12", "русский"}, {"1", "английский"}}, "12", "12", "12", "12"},
-      // The film has one mono track per language; only the first one is known to be English.
-      {general, "intro", "Голос в начальном ролике", "Нужна другая озвучка — попробуй дорожки",
-       {{"0", "английский"}, {"1", "дорожка 2"}, {"2", "дорожка 3"}, {"3", "дорожка 4"},
-        {"4", "дорожка 5"}, {"5", "дорожка 6"}, {"6", "дорожка 7"}, {"-1", "только музыка"}},
-       "0", "0", "0", "0"},
       {general, "hud", "Счётчики на экране", "ФПС, память, видеопамять, нагрев",
        {{"1", "показывать"}, {"0", "скрыть"}}, "1", "1", "1", "1"},
 
@@ -252,7 +247,7 @@ static UIStackView* Stack(UILayoutConstraintAxis axis, CGFloat spacing, NSArray<
 - (void)preset:(int)which {
   for (const Row& row : _rows) {
     // Not graphics settings.
-    if (row.key == "lang" || row.key == "intro" || row.key == "hud" || row.key == "hoist") continue;
+    if (row.key == "lang" || row.key == "hud" || row.key == "hoist") continue;
     _chosen[row.key] = which == 0   ? row.fast
                        : which == 1 ? row.balanced
                        : which == 2 ? row.memory
@@ -452,9 +447,9 @@ std::filesystem::path Launch(const std::filesystem::path& game, const std::files
   setenv("FC3_HZ", std::to_string(hz).c_str(), 1);
   setenv("FC3_RES", chosen["res"].c_str(), 1);
   setenv("FC3_FRAME_US", chosen["fps"].c_str(), 1);
-  // The sound of the opening film, cut from the game's files once.
+  // The music of the opening film, cut from the game's files once. No voice track is mixed in.
   const auto sound = cache.parent_path() / "fc3-opening.pcm";
-  if (PrepareOpening(game, sound, std::atoi(chosen["intro"].c_str()))) {
+  if (PrepareOpening(game, sound, -1)) {
     setenv("FC3_OPENING", sound.c_str(), 1);
   }
 
