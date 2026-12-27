@@ -165,6 +165,15 @@ std::string Edit(const std::string& xml, const std::map<std::string, std::string
     EditEntry(result, "TextureResolution", Attribute(tag, "TextureResolutionQuality"),
               [](std::string& entry) { SetAttribute(entry, "SkipMips", "1"); });
   }
+  if (chosen("shadow.range") == "2") {
+    // Shadows end half as far away, so fewer things are drawn into the shadow maps.
+    EditEntry(result, "Shadow", Attribute(tag, "ShadowQuality"), [](std::string& entry) {
+      for (const char* name : {"SunShadowRange0", "SunShadowRange1", "SunShadowRange2"}) {
+        const int value = std::atoi(Attribute(entry, name).c_str());
+        if (value >= 2) SetAttribute(entry, name, std::to_string(value / 2));
+      }
+    });
+  }
   if (shadow_divisor > 1) {
     EditEntry(result, "Shadow", Attribute(tag, "ShadowQuality"), [&](std::string& entry) {
       for (const char* name : {"ShadowMapSize", "CascadedShadowMapSize"}) {

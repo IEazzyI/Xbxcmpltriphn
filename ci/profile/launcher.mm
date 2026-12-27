@@ -103,6 +103,8 @@ std::vector<Row> Rows(const std::vector<fc3::Option>& options) {
     if (option.name == "ShadowQuality") {
       rows.push_back({world, "shadowsize", "Чёткость теней", "",
                       {{"1", "полная"}, {"2", "половина"}, {"4", "четверть"}}, "4", "2", "4", "1"});
+      rows.push_back({world, "shadow.range", "Дальность теней", "Ближе — меньше рисовать",
+                      {{"1", "как в игре"}, {"2", "вдвое ближе"}}, "2", "1", "2", "1"});
     }
   }
   const std::vector<Row> rest = {
@@ -489,6 +491,7 @@ std::filesystem::path Launch(const std::filesystem::path& game, const std::files
                                  {"clean.decals", "game"},
                                  {"clean.small", "1"},
                                  {"clean.post", "0"},
+                                 {"shadow.range", "1"},
                                  {"fxaa", "1"},
                                  {"cfg.Quality", "high"},
                                  {"cfg.MaxFps", "9999"},

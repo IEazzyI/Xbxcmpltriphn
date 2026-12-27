@@ -89,3 +89,12 @@ edit(cache, """    unchanged &= hash != 0 && hash == hashes[i];
     hashes[i] = hash;
   }
 """)
+
+# Whether the console's compressed textures are sampled as they are or unpacked to plain pixels.
+edit("vulkan/texture_cache.cpp", "  // These formats have no signed sampling path.\n",
+     """  REXGPU_INFO("FC3_BC dxt1={} dxt23={} dxt45={} dxn={}", host_format_dxt1.format_unsigned.block_compressed,
+              host_format_dxt2_3.format_unsigned.block_compressed,
+              host_format_dxt4_5.format_unsigned.block_compressed,
+              host_format_dxn.format_unsigned.block_compressed);
+  // These formats have no signed sampling path.
+""")
