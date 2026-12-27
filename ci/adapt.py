@@ -39,18 +39,32 @@ replace('return settings.SetText(rex::SettingLayer::kTitle, "title.game_root", (
 text += r'''
 #if defined(__APPLE__) && TARGET_OS_IOS
 #include <cstdio>
+#include <cstring>
 __attribute__((constructor)) static void StartBootLog() {
   // One FC3_PRESENT line per frame in the game log: where the time goes.
   setenv("FC3_FRAME_TIMES", "1", 0);
   const char* home = std::getenv("HOME");
   if (!home) return;
   const auto path = std::filesystem::path(home) / "Documents/boot-log.txt";
-  // Keep the two earlier ones: opening the app again must not wipe the log of the last game.
+  // The log of the last launch that reached the game is kept as boot-log-game.txt (and the one
+  // before as boot-log-game-prev.txt): opening the app to fetch logs must not wipe it.
   const std::string current = path.string();
-  const std::string earlier = current.substr(0, current.size() - 4);
-  std::rename((earlier + "-prev.txt").c_str(), (earlier + "-prev2.txt").c_str());
-  std::rename(current.c_str(), (earlier + "-prev.txt").c_str());
-  if (!std::freopen(path.c_str(), "w", stderr)) return;
+  const std::string stem = current.substr(0, current.size() - 4);
+  bool played = false;
+  if (std::FILE* last = std::fopen(current.c_str(), "r")) {
+    char line[256];
+    while (!played && std::fgets(line, sizeof line, last)) {
+      played = std::strncmp(line, "boot: title launch", 18) == 0;
+    }
+    std::fclose(last);
+  }
+  if (played) {
+    std::rename((stem + "-game.txt").c_str(), (stem + "-game-prev.txt").c_str());
+    std::rename(current.c_str(), (stem + "-game.txt").c_str());
+  }
+  // Both streams append, so neither writes over what the other wrote.
+  if (std::FILE* empty = std::fopen(current.c_str(), "w")) std::fclose(empty);
+  if (!std::freopen(path.c_str(), "a", stderr)) return;
   std::freopen(path.c_str(), "a", stdout);
   std::setvbuf(stderr, nullptr, _IONBF, 0);
   std::setvbuf(stdout, nullptr, _IONBF, 0);
