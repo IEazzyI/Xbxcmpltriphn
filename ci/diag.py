@@ -98,3 +98,35 @@ edit("vulkan/texture_cache.cpp", "  // These formats have no signed sampling pat
               host_format_dxn.format_unsigned.block_compressed);
   // These formats have no signed sampling path.
 """)
+
+# Whether the game draws the picture in strips (the console's predicated tiling), which would mean
+# the same objects are drawn once per strip: draws counted by the selected strips.
+edit("command_processor.cpp", "  if (packet & 1) {\n    bool any_pass",
+     """  if (opcode == PM4_DRAW_INDX || opcode == PM4_DRAW_INDX_2 || opcode == PM4_XE_SWAP) {
+    static u64 select[16] = {};
+    static u32 seen[16] = {};
+    static u32 used = 0, frames = 0;
+    if (opcode == PM4_XE_SWAP) {
+      if (++frames == 600) {
+        for (u32 i = 0; i < used; ++i) {
+          REXGPU_INFO("FC3_BIN select={:016X} draws_per_frame={}", select[i], seen[i] / frames);
+        }
+        used = frames = 0;
+      }
+    } else if (!(packet & 1) || (bin_select_ & bin_mask_) != 0) {
+      u32 i = 0;
+      while (i < used && select[i] != bin_select_) {
+        ++i;
+      }
+      if (i < 16) {
+        if (i == used) {
+          select[used] = bin_select_;
+          seen[used++] = 0;
+        }
+        ++seen[i];
+      }
+    }
+  }
+
+  if (packet & 1) {
+    bool any_pass""")
