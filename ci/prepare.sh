@@ -51,6 +51,12 @@ python3 ../ci/framegen.py sdk
 python3 ../ci/swapsize.py sdk
 # Render passes cover only the rows that are drawn to.
 python3 ../ci/area.py sdk
+# A check that the game's shaders can be turned straight into Metal (BSD and MIT-style licences).
+git init -q spirv2air
+git -C spirv2air fetch -q --depth 1 https://github.com/xenios-jp/spirv2air.git b8075d8e5ed43f5f0f4c2554629226daffb13370
+git -C spirv2air checkout -q FETCH_HEAD
+git clone -q --depth 1 --branch vulkan-sdk-1.4.304.0 https://github.com/KhronosGroup/SPIRV-Headers.git spirv-headers
+python3 ../ci/metalcheck.py sdk
 
 curl -fL --retry 2 -o MoltenVK-ios.tar \
   https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.1/MoltenVK-ios.tar

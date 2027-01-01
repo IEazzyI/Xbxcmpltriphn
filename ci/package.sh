@@ -12,6 +12,7 @@ cp "$fc3/ios/Info.plist" "$app/"
 cp "$fc3/ios/FarCry3.toml" "$fc3"/resources/gamecontrollerdb*.txt "$app/"
 mkdir -p "$app/licenses"
 cp "$fc3/build/ios-sdk-source/LICENSE" "$app/licenses/ReXGlue-LICENSE"
+cp "$fc3/../spirv2air/LICENSE" "$app/licenses/spirv2air-LICENSE"
 cp -R "$mvk" "$app/Frameworks/"
 for m in rexbase rexppc rexkernel rexxam rexxbdm rexapp rexfilesystem rexhid rexapu rexui rexgpu \
          rexapu-sdl3 rexhid-sdl3 rexui-sdl3 rexgpu-xenos-vulkan SDL3.0; do

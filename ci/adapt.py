@@ -149,3 +149,15 @@ info["LSSupportsOpeningDocumentsInPlace"] = True
 info.pop("CFBundleIcons", None)
 info.pop("CFBundleIcons~ipad", None)
 plist.write_bytes(plistlib.dumps(info))
+
+# The converter used to check the shaders against Metal.
+work = fc3.resolve().parent
+check = Path(__file__).resolve().parent / "metalcheck/metalcheck.mm"
+with open(fc3 / "ios/CMakeLists.txt", "a") as cmake:
+    cmake.write(f"""
+set(SPIRV2AIR_SPIRV_HEADERS_DIR "{work}/spirv-headers/include")
+include("{work}/spirv2air/cmake/spirv2air.cmake")
+target_sources(FarCry3Mobile PRIVATE "{check}")
+set_source_files_properties("{check}" PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+target_link_libraries(FarCry3Mobile PRIVATE spirv2air)
+""")

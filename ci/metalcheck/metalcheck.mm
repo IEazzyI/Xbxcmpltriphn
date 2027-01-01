@@ -1,0 +1,82 @@
+// First step towards drawing with Metal directly: does every shader the game uses turn into Metal
+// without MoltenVK? With FC3_METALCHECK=1 each translated shader is also converted by spirv2air
+// and loaded by Metal on a background queue. The picture is still drawn as before.
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "spirv2air.h"
+
+namespace {
+
+// Only touched on the queue.
+unsigned tried = 0, converted = 0, loaded = 0;
+std::map<std::string, unsigned> failures;
+
+void Fail(const char* stage, const std::string& why) {
+  const std::string key = std::string(stage) + ": " + why.substr(0, 200);
+  if (++failures[key] == 1 && failures.size() <= 40) {
+    fprintf(stderr, "FC3_METAL fail %s\n", key.c_str());
+  }
+}
+
+void Check(id<MTLDevice> device, const std::vector<uint32_t>& words) {
+  ++tried;
+  spirv2air::Options options;
+  options.platform = spirv2air::Platform::IOS;
+  const spirv2air::Result result = spirv2air::translate(words.data(), words.size(), options);
+  if (!result.ok()) {
+    Fail("convert", result.error);
+    return;
+  }
+  ++converted;
+  dispatch_data_t data = dispatch_data_create(result.metallib.data(), result.metallib.size(), nil,
+                                              DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+  NSError* error = nil;
+  id<MTLLibrary> library = [device newLibraryWithData:data error:&error];
+  if (!library) {
+    Fail("load", error.localizedDescription.UTF8String ?: "unknown");
+    return;
+  }
+  if (![library newFunctionWithName:@"main"]) {
+    Fail("load", "no function");
+    return;
+  }
+  ++loaded;
+}
+
+}  // namespace
+
+extern "C" __attribute__((visibility("default"), used)) void fc3_metal_check(const void* code,
+                                                                             size_t size) {
+  const char* chosen = getenv("FC3_METALCHECK");
+  if (!chosen || chosen[0] != '1') return;
+  static dispatch_queue_t queue;
+  static id<MTLDevice> device;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    queue = dispatch_queue_create(
+        "fc3.metalcheck",
+        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+    device = MTLCreateSystemDefaultDevice();
+    fprintf(stderr, "FC3_METAL start %s\n",
+            NSProcessInfo.processInfo.operatingSystemVersionString.UTF8String);
+  });
+  std::vector<uint32_t> words(size / sizeof(uint32_t));
+  memcpy(words.data(), code, words.size() * sizeof(uint32_t));
+  dispatch_async(queue, ^{
+    @autoreleasepool {
+      Check(device, words);
+    }
+    if (tried % 10 == 0) {
+      fprintf(stderr, "FC3_METAL shaders=%u converted=%u loaded=%u kinds_of_failure=%zu\n", tried,
+              converted, loaded, failures.size());
+    }
+  });
+}
