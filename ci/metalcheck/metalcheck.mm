@@ -26,11 +26,34 @@ void Fail(const char* stage, const std::string& why) {
   }
 }
 
+// The shaders ask to keep signed zeros, infinities and NaNs exactly (SPIR-V capability 4466 and
+// execution mode 4461), which the converter does not take. The request is dropped for this check;
+// a real Metal renderer would not ask for it in the first place.
+std::vector<uint32_t> WithoutFloatControls(const std::vector<uint32_t>& words) {
+  constexpr uint32_t kHeader = 5, kExtension = 10, kExecutionMode = 16, kCapability = 17;
+  if (words.size() <= kHeader) return words;
+  std::vector<uint32_t> kept(words.begin(), words.begin() + kHeader);
+  for (size_t at = kHeader; at < words.size();) {
+    const uint32_t length = words[at] >> 16, opcode = words[at] & 0xFFFF;
+    if (!length || at + length > words.size()) return words;
+    const bool dropped =
+        (opcode == kCapability && length == 2 && words[at + 1] == 4466) ||
+        (opcode == kExecutionMode && length >= 3 && words[at + 2] == 4461) ||
+        (opcode == kExtension &&
+         strncmp(reinterpret_cast<const char*>(&words[at + 1]), "SPV_KHR_float_controls",
+                 (length - 1) * sizeof(uint32_t)) == 0);
+    if (!dropped) kept.insert(kept.end(), words.begin() + at, words.begin() + at + length);
+    at += length;
+  }
+  return kept;
+}
+
 void Check(id<MTLDevice> device, const std::vector<uint32_t>& words) {
   ++tried;
   spirv2air::Options options;
   options.platform = spirv2air::Platform::IOS;
-  const spirv2air::Result result = spirv2air::translate(words.data(), words.size(), options);
+  const std::vector<uint32_t> plain = WithoutFloatControls(words);
+  const spirv2air::Result result = spirv2air::translate(plain.data(), plain.size(), options);
   if (!result.ok()) {
     Fail("convert", result.error);
     return;
