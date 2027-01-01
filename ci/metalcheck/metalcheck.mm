@@ -26,8 +26,8 @@ void Fail(const char* stage, const std::string& why) {
   }
 }
 
-// The shaders ask to keep signed zeros, infinities and NaNs exactly (SPIR-V capability 4466 and
-// execution mode 4461), which the converter does not take. The request is dropped for this check;
+// The shaders ask to keep signed zeros, infinities and NaNs exactly (SPIR-V float-controls
+// capabilities 4464 to 4468 and their execution modes), which the converter does not take. The request is dropped for this check;
 // a real Metal renderer would not ask for it in the first place.
 std::vector<uint32_t> WithoutFloatControls(const std::vector<uint32_t>& words) {
   constexpr uint32_t kHeader = 5, kExtension = 10, kExecutionMode = 16, kCapability = 17;
@@ -37,8 +37,8 @@ std::vector<uint32_t> WithoutFloatControls(const std::vector<uint32_t>& words) {
     const uint32_t length = words[at] >> 16, opcode = words[at] & 0xFFFF;
     if (!length || at + length > words.size()) return words;
     const bool dropped =
-        (opcode == kCapability && length == 2 && words[at + 1] == 4466) ||
-        (opcode == kExecutionMode && length >= 3 && words[at + 2] == 4461) ||
+        (opcode == kCapability && length == 2 && words[at + 1] >= 4464 && words[at + 1] <= 4468) ||
+        (opcode == kExecutionMode && length >= 3 && words[at + 2] >= 4459 && words[at + 2] <= 4463) ||
         (opcode == kExtension &&
          strncmp(reinterpret_cast<const char*>(&words[at + 1]), "SPV_KHR_float_controls",
                  (length - 1) * sizeof(uint32_t)) == 0);
